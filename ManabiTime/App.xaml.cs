@@ -1,13 +1,102 @@
-﻿using System.Configuration;
-using System.Data;
+﻿using System.IO;
 using System.Windows;
 
 namespace ManabiTime;
 
-/// <summary>
-/// Interaction logic for App.xaml
-/// </summary>
 public partial class App : Application
 {
-}
+    private const string MutexName = @"Local\ManabiTime.SingleInstance";
+    private const string ActivateEventName = @"Local\ManabiTime.Activate";
 
+    private Mutex? instanceMutex;
+    private EventWaitHandle? activateEvent;
+    private RegisteredWaitHandle? activateWait;
+    private AppController? controller;
+
+    protected override void OnStartup(StartupEventArgs e)
+    {
+        base.OnStartup(e);
+
+        instanceMutex = new Mutex(true, MutexName, out bool isFirstInstance);
+        activateEvent = new EventWaitHandle(false, EventResetMode.AutoReset, ActivateEventName);
+        if (!isFirstInstance)
+        {
+            activateEvent.Set();
+            Shutdown();
+            return;
+        }
+
+        var store = new SettingsStore(SettingsStore.DefaultPath);
+        AppSettings? settings = LoadSettings(store);
+        if (settings is null)
+        {
+            var window = new SettingsWindow(null);
+            if (window.ShowDialog() != true || window.Result is null)
+            {
+                Shutdown();
+                return;
+            }
+
+            settings = window.Result;
+            store.Save(settings);
+        }
+
+        controller = new AppController(store, settings);
+        controller.StartTimer();
+        activateWait = ThreadPool.RegisterWaitForSingleObject(activateEvent,
+            (_, _) => Dispatcher.BeginInvoke(() => controller?.ShowRunningNotice()),
+            null, Timeout.Infinite, executeOnlyOnce: false);
+    }
+
+    // Windows sign-out or shutdown must never be blocked by the learning screen.
+    protected override void OnSessionEnding(SessionEndingCancelEventArgs e)
+    {
+        CleanUp();
+        base.OnSessionEnding(e);
+    }
+
+    protected override void OnExit(ExitEventArgs e)
+    {
+        CleanUp();
+        base.OnExit(e);
+    }
+
+    private static AppSettings? LoadSettings(SettingsStore store)
+    {
+        try
+        {
+            return store.Load();
+        }
+        catch (Exception ex) when (ex is InvalidDataException or IOException or UnauthorizedAccessException)
+        {
+            MessageBox.Show(
+                $"設定ファイルを読み込めませんでした。もう一度設定してください。\n\n{store.FilePath}\n{ex.Message}",
+                "学びタイム", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return null;
+        }
+    }
+
+    private void CleanUp()
+    {
+        activateWait?.Unregister(null);
+        activateWait = null;
+        controller?.Dispose();
+        controller = null;
+        activateEvent?.Dispose();
+        activateEvent = null;
+        if (instanceMutex is not null)
+        {
+            try
+            {
+                instanceMutex.ReleaseMutex();
+            }
+            catch (ApplicationException)
+            {
+                // Not owned (second instance); nothing to release.
+            }
+
+            instanceMutex.Dispose();
+            instanceMutex = null;
+        }
+    }
+}

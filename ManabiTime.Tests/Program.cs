@@ -112,4 +112,58 @@ catch (ArgumentOutOfRangeException)
 {
 }
 
+foreach (string invalidPin in new[] { "123", "123456789", "12a4", "１２３４", "" })
+{
+    if (PinHasher.IsValidFormat(invalidPin))
+    {
+        throw new InvalidOperationException($"PIN format should be rejected: {invalidPin}");
+    }
+}
+
+AppSettings saved = AppSettings.Create(45, CalculationOperation.Subtraction, 7, "2468");
+if (!saved.VerifyPin("2468") || saved.VerifyPin("2469") || saved.VerifyPin("12") || saved.PinHash.Contains("2468"))
+{
+    throw new InvalidOperationException("PIN verification failed.");
+}
+
+AppSettings changedPin = saved.WithPin("13579");
+if (changedPin.VerifyPin("2468") || !changedPin.VerifyPin("13579") || changedPin.PinSalt == saved.PinSalt)
+{
+    throw new InvalidOperationException("Changing the PIN should replace the salted hash.");
+}
+
+string settingsDir = Path.Combine(Path.GetTempPath(), "ManabiTime.Tests." + Guid.NewGuid().ToString("N"));
+try
+{
+    var store = new SettingsStore(Path.Combine(settingsDir, "settings.json"));
+    if (store.Load() is not null)
+    {
+        throw new InvalidOperationException("A missing settings file should load as null.");
+    }
+
+    store.Save(saved);
+    AppSettings? loaded = store.Load();
+    if (loaded != saved || !loaded.VerifyPin("2468") || File.Exists(store.FilePath + ".tmp"))
+    {
+        throw new InvalidOperationException("Settings should round-trip through the file.");
+    }
+
+    foreach (string corrupt in new[] { "{", "null", File.ReadAllText(store.FilePath).Replace("45", "0") })
+    {
+        File.WriteAllText(store.FilePath, corrupt);
+        try
+        {
+            store.Load();
+            throw new InvalidOperationException($"Corrupt settings should be rejected: {corrupt}");
+        }
+        catch (InvalidDataException)
+        {
+        }
+    }
+}
+finally
+{
+    Directory.Delete(settingsDir, recursive: true);
+}
+
 Console.WriteLine("Timer and learning checks passed.");

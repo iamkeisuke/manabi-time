@@ -10,5 +10,6 @@
     <Compile Include="..\ManabiTime\LearningSession.cs" Link="LearningSession.cs" />
     <Compile Include="..\ManabiTime\FuriganaParser.cs" Link="FuriganaParser.cs" />
     <Compile Include="..\ManabiTime\ChildMessages.cs" Link="ChildMessages.cs" />
+    <Compile Include="..\ManabiTime\AppSettings.cs" Link="AppSettings.cs" />
   </ItemGroup>
 </Project>

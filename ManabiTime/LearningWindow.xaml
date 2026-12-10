@@ -1,0 +1,38 @@
+<Window x:Class="ManabiTime.LearningWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="学びタイム" Width="800" Height="600"
+        WindowStartupLocation="CenterScreen" WindowState="Maximized"
+        ResizeMode="NoResize" Topmost="True">
+    <Grid Margin="28">
+        <StackPanel x:Name="LearningPanel"
+                    VerticalAlignment="Center" HorizontalAlignment="Center"
+                    MaxWidth="680">
+            <TextBlock x:Name="LearningTitleText" FontSize="32" FontWeight="SemiBold"
+                       HorizontalAlignment="Center" />
+            <TextBlock x:Name="QuestionProgressText" Margin="0,18,0,8"
+                       FontSize="20" HorizontalAlignment="Center" />
+            <TextBlock x:Name="QuestionText" Margin="0,8,0,24" FontSize="36"
+                       HorizontalAlignment="Center" />
+            <UniformGrid x:Name="AnswerButtons" Columns="2" Rows="2" />
+            <TextBlock x:Name="AnswerFeedbackText" Margin="0,18,0,0"
+                       FontSize="20" TextWrapping="Wrap"
+                       HorizontalAlignment="Center" />
+            <Button x:Name="CancelLearningButton" Padding="14,8"
+                    Margin="0,28,0,0" HorizontalAlignment="Center"
+                    Click="CancelLearningButton_Click" />
+        </StackPanel>
+
+        <StackPanel x:Name="CompletePanel" Visibility="Collapsed"
+                    VerticalAlignment="Center" HorizontalAlignment="Center">
+            <TextBlock x:Name="CompleteTitleText" FontSize="36" FontWeight="SemiBold"
+                       HorizontalAlignment="Center" />
+            <TextBlock x:Name="CompletionText" Margin="0,16,0,28"
+                       FontSize="22" TextWrapping="Wrap"
+                       HorizontalAlignment="Center" />
+            <Button x:Name="ReturnToGameButton" Padding="20,10"
+                    HorizontalAlignment="Center"
+                    Click="ReturnToGameButton_Click" />
+        </StackPanel>
+    </Grid>
+</Window>

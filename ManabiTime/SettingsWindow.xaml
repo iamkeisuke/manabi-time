@@ -1,0 +1,39 @@
+<Window x:Class="ManabiTime.SettingsWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="学びタイム - 設定" SizeToContent="Height" Width="460"
+        ResizeMode="NoResize" WindowStartupLocation="CenterScreen" Topmost="True">
+    <StackPanel Margin="24">
+        <TextBlock x:Name="IntroText" TextWrapping="Wrap" Margin="0,0,0,16" />
+
+        <TextBlock Text="ゲームの時間（1〜1440分）" />
+        <TextBox x:Name="MinutesInput" Width="100" Margin="0,6,0,14" Padding="5"
+                 HorizontalAlignment="Left" AutomationProperties.Name="ゲームの時間（分）" />
+
+        <TextBlock Text="計算の種類" />
+        <ComboBox x:Name="OperationInput" Width="180" Margin="0,6,0,14"
+                  HorizontalAlignment="Left" AutomationProperties.Name="計算の種類">
+            <ComboBoxItem Content="たし算" />
+            <ComboBoxItem Content="ひき算" />
+        </ComboBox>
+
+        <TextBlock Text="問題の数（1〜20問、間違えると1問ずつ増えます）" TextWrapping="Wrap" />
+        <TextBox x:Name="QuestionCountInput" Width="100" Margin="0,6,0,14" Padding="5"
+                 HorizontalAlignment="Left" AutomationProperties.Name="問題の数" />
+
+        <TextBlock x:Name="PinLabel" TextWrapping="Wrap" />
+        <PasswordBox x:Name="PinInput" Width="160" Margin="0,6,0,8" Padding="5" MaxLength="8"
+                     HorizontalAlignment="Left" AutomationProperties.Name="新しい暗証番号" />
+        <TextBlock Text="暗証番号（確認）" />
+        <PasswordBox x:Name="PinConfirmInput" Width="160" Margin="0,6,0,8" Padding="5" MaxLength="8"
+                     HorizontalAlignment="Left" AutomationProperties.Name="暗証番号の確認" />
+
+        <TextBlock x:Name="ErrorText" Foreground="DarkRed" TextWrapping="Wrap" Margin="0,4,0,0" />
+
+        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,16,0,0">
+            <Button x:Name="SaveButton" Content="保存してタイマーを開始" IsDefault="True"
+                    Padding="14,6" Margin="0,0,8,0" Click="SaveButton_Click" />
+            <Button Content="キャンセル" IsCancel="True" Padding="12,6" />
+        </StackPanel>
+    </StackPanel>
+</Window>
