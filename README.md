@@ -82,8 +82,8 @@ winget install --id JRSoftware.InnoSetup -e
 GitHub Actionsがテストを実行してインストーラを作成し、GitHub Releaseに添付します。
 
 ```powershell
-git tag v0.1.0
-git push origin v0.1.0
+git tag v0.0.1
+git push origin v0.0.1
 ```
 
 ## 制限事項
