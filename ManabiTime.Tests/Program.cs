@@ -16,40 +16,76 @@ Check(TimeSpan.FromMinutes(30), TimeSpan.FromMinutes(29) + TimeSpan.FromSeconds(
 Check(TimeSpan.FromMinutes(30), TimeSpan.FromMinutes(30), new(0, false, true));
 Check(TimeSpan.FromMinutes(30), TimeSpan.FromMinutes(31), new(0, false, true));
 
-foreach (CalculationOperation operation in Enum.GetValues<CalculationOperation>())
+static bool IsValidForLevel(int level, CalculationQuestion q) => (level, q.Operation) switch
 {
-    LearningSession session = LearningSession.Create(operation, 20, new Random(42));
-    while (session.CompletedCount < session.QuestionCount)
+    (1, CalculationOperation.Addition) => q.Left >= 1 && q.Right >= 1 && q.Answer <= 10,
+    (1, CalculationOperation.Subtraction) => q.Left <= 10 && q.Right >= 1 && q.Answer >= 0,
+    (2, CalculationOperation.Addition) => q.Left <= 9 && q.Right <= 9 && q.Answer >= 11,
+    (2, CalculationOperation.Subtraction) => q.Left is >= 11 and <= 18 && q.Right <= 9 && q.Left % 10 < q.Right,
+    (3, CalculationOperation.Addition) => q.Left >= 10 && q.Right >= 10 && q.Answer <= 99,
+    (3, CalculationOperation.Subtraction) => q.Left <= 99 && q.Right >= 10 && q.Answer >= 1,
+    (4, CalculationOperation.Multiplication) => q.Left is >= 1 and <= 9 && q.Right is >= 1 and <= 9,
+    (5, CalculationOperation.Addition) => q.Left >= 100 && q.Right >= 100 && q.Answer <= 999,
+    (5, CalculationOperation.Subtraction) => q.Left <= 999 && q.Right >= 100 && q.Answer >= 1,
+    (5, CalculationOperation.Division) => q.Right is >= 2 and <= 9 && q.Answer is >= 1 and <= 9,
+    (6, CalculationOperation.Multiplication) => q.Left is >= 10 and <= 999 && q.Right is >= 2 and <= 9,
+    (6, CalculationOperation.Division) => q.Right is >= 2 and <= 9 && q.Answer is >= 10 and <= 30,
+    _ => false
+};
+
+for (int level = DifficultyLevel.Min; level <= DifficultyLevel.Max; level++)
+{
+    var seen = new HashSet<CalculationOperation>();
+    for (int seed = 0; seed < 100; seed++)
     {
-        CalculationQuestion question = session.CurrentQuestion;
-        if (question.Choices.Count != 4
-            || question.Choices.Distinct().Count() != 4
-            || !question.Choices.Contains(question.Answer))
+        LearningSession session = LearningSession.Create(level, 20, new Random(seed));
+        while (session.CompletedCount < session.QuestionCount)
         {
-            throw new InvalidOperationException("Question choices must be four unique values including the answer.");
-        }
+            CalculationQuestion question = session.CurrentQuestion;
+            seen.Add(question.Operation);
+            if (question.Choices.Count != 4
+                || question.Choices.Distinct().Count() != 4
+                || !question.Choices.Contains(question.Answer)
+                || question.Choices.Any(choice => choice < 0))
+            {
+                throw new InvalidOperationException("Question choices must be four unique values including the answer.");
+            }
 
-        int expectedAnswer = operation == CalculationOperation.Addition
-            ? question.Left + question.Right
-            : question.Left - question.Right;
-        if (question.Answer != expectedAnswer || question.Answer < 0)
-        {
-            throw new InvalidOperationException("Generated question has an invalid answer.");
-        }
+            int expectedAnswer = question.Operation switch
+            {
+                CalculationOperation.Addition => question.Left + question.Right,
+                CalculationOperation.Subtraction => question.Left - question.Right,
+                CalculationOperation.Multiplication => question.Left * question.Right,
+                _ => question.Left / question.Right
+            };
+            if (question.Answer != expectedAnswer
+                || question.Answer < 0
+                || (question.Operation == CalculationOperation.Division && question.Left % question.Right != 0)
+                || !IsValidForLevel(level, question))
+            {
+                throw new InvalidOperationException($"Level {level} generated an invalid question: {question}");
+            }
 
-        AnswerResult result = session.SubmitAnswer(question.Answer);
-        AnswerResult expectedResult = session.CompletedCount == session.QuestionCount
-            ? AnswerResult.Completed
-            : AnswerResult.Correct;
-        if (result != expectedResult)
-        {
-            throw new InvalidOperationException("Correct answer returned an unexpected result.");
-        }
+            AnswerResult result = session.SubmitAnswer(question.Answer);
+            AnswerResult expectedResult = session.CompletedCount == session.QuestionCount
+                ? AnswerResult.Completed
+                : AnswerResult.Correct;
+            if (result != expectedResult)
+            {
+                throw new InvalidOperationException("Correct answer returned an unexpected result.");
+            }
+    }
+    }
+
+    int expectedKinds = level switch { 4 => 1, 5 => 3, _ => 2 };
+    if (seen.Count != expectedKinds)
+    {
+        throw new InvalidOperationException($"Level {level} should mix {expectedKinds} kinds of calculation.");
     }
 }
 
 {
-    LearningSession session = LearningSession.Create(CalculationOperation.Addition, 2, new Random(7));
+    LearningSession session = LearningSession.Create(1, 2, new Random(7));
     CalculationQuestion first = session.CurrentQuestion;
     int wrong = first.Choices.First(choice => choice != first.Answer);
     if (session.SubmitAnswer(wrong) != AnswerResult.Incorrect
@@ -105,11 +141,23 @@ foreach (string invalid in new[] { "[学]", "[学|]", "[学|まな", "学]", "a|
 
 try
 {
-    LearningSession.Create(CalculationOperation.Addition, 0);
+    LearningSession.Create(1, 0);
     throw new InvalidOperationException("A zero-question session should be rejected.");
 }
 catch (ArgumentOutOfRangeException)
 {
+}
+
+foreach (int invalidLevel in new[] { 0, 7 })
+{
+    try
+    {
+        LearningSession.Create(invalidLevel, 5);
+        throw new InvalidOperationException($"Level {invalidLevel} should be rejected.");
+    }
+    catch (ArgumentOutOfRangeException)
+    {
+    }
 }
 
 foreach (string invalidPin in new[] { "123", "123456789", "12a4", "１２３４", "" })
@@ -120,7 +168,7 @@ foreach (string invalidPin in new[] { "123", "123456789", "12a4", "１２３４"
     }
 }
 
-AppSettings saved = AppSettings.Create(45, CalculationOperation.Subtraction, 7, "2468");
+AppSettings saved = AppSettings.Create(45, 3, 7, "2468");
 if (!saved.VerifyPin("2468") || saved.VerifyPin("2469") || saved.VerifyPin("12") || saved.PinHash.Contains("2468"))
 {
     throw new InvalidOperationException("PIN verification failed.");
@@ -148,7 +196,13 @@ try
         throw new InvalidOperationException("Settings should round-trip through the file.");
     }
 
-    foreach (string corrupt in new[] { "{", "null", File.ReadAllText(store.FilePath).Replace("45", "0") })
+    foreach (string corrupt in new[]
+    {
+        "{",
+        "null",
+        File.ReadAllText(store.FilePath).Replace("45", "0"),
+        File.ReadAllText(store.FilePath).Replace("\"Level\": 3", "\"Level\": 7")
+    })
     {
         File.WriteAllText(store.FilePath, corrupt);
         try

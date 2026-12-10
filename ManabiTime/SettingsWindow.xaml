@@ -10,12 +10,9 @@
         <TextBox x:Name="MinutesInput" Width="100" Margin="0,6,0,14" Padding="5"
                  HorizontalAlignment="Left" AutomationProperties.Name="ゲームの時間（分）" />
 
-        <TextBlock Text="計算の種類" />
-        <ComboBox x:Name="OperationInput" Width="180" Margin="0,6,0,14"
-                  HorizontalAlignment="Left" AutomationProperties.Name="計算の種類">
-            <ComboBoxItem Content="たし算" />
-            <ComboBoxItem Content="ひき算" />
-        </ComboBox>
+        <TextBlock Text="難易度" />
+        <ComboBox x:Name="LevelInput" Width="400" Margin="0,6,0,14"
+                  HorizontalAlignment="Left" AutomationProperties.Name="難易度" />
 
         <TextBlock Text="問題の数（1〜20問、間違えると1問ずつ増えます）" TextWrapping="Wrap" />
         <TextBox x:Name="QuestionCountInput" Width="100" Margin="0,6,0,14" Padding="5"

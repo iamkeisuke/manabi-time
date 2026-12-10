@@ -12,7 +12,8 @@ public partial class SettingsWindow : Window
         InitializeComponent();
 
         MinutesInput.Text = (current?.PlayMinutes ?? 30).ToString();
-        OperationInput.SelectedIndex = current?.Operation == CalculationOperation.Subtraction ? 1 : 0;
+        LevelInput.ItemsSource = DifficultyLevel.Descriptions;
+        LevelInput.SelectedIndex = (current?.Level ?? DifficultyLevel.Min) - DifficultyLevel.Min;
         QuestionCountInput.Text = (current?.QuestionCount ?? 5).ToString();
         IntroText.Text = current is null
             ? "はじめに、ゲームの時間と問題、保護者用の暗証番号を設定してください。"
@@ -41,9 +42,7 @@ public partial class SettingsWindow : Window
             return;
         }
 
-        CalculationOperation operation = OperationInput.SelectedIndex == 1
-            ? CalculationOperation.Subtraction
-            : CalculationOperation.Addition;
+        int level = LevelInput.SelectedIndex + DifficultyLevel.Min;
         string pin = PinInput.Password;
         bool changePin = current is null || pin.Length > 0 || PinConfirmInput.Password.Length > 0;
         if (changePin)
@@ -62,8 +61,8 @@ public partial class SettingsWindow : Window
         }
 
         Result = current is null
-            ? AppSettings.Create(minutes, operation, count, pin)
-            : (current with { PlayMinutes = minutes, Operation = operation, QuestionCount = count }) is var updated
+            ? AppSettings.Create(minutes, level, count, pin)
+            : (current with { PlayMinutes = minutes, Level = level, QuestionCount = count }) is var updated
                 && changePin ? updated.WithPin(pin) : updated.Validated();
         DialogResult = true;
     }

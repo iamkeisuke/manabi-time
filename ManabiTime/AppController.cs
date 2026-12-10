@@ -175,7 +175,7 @@ internal sealed class AppController : IDisposable
 
     private void ShowLearning()
     {
-        var session = LearningSession.Create(settings.Operation, settings.QuestionCount);
+        var session = LearningSession.Create(settings.Level, settings.QuestionCount);
         learningWindow = new LearningWindow(session, owner => ConfirmParent("学習の中止", owner));
         learningWindow.Finished += outcome =>
         {

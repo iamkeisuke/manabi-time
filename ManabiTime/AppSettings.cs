@@ -7,7 +7,7 @@ namespace ManabiTime;
 
 internal sealed record AppSettings(
     int PlayMinutes,
-    CalculationOperation Operation,
+    int Level,
     int QuestionCount,
     string PinSalt,
     string PinHash)
@@ -17,10 +17,10 @@ internal sealed record AppSettings(
     public const int MinQuestions = 1;
     public const int MaxQuestions = 20;
 
-    public static AppSettings Create(int playMinutes, CalculationOperation operation, int questionCount, string pin)
+    public static AppSettings Create(int playMinutes, int level, int questionCount, string pin)
     {
         (string salt, string hash) = PinHasher.Hash(pin);
-        return new AppSettings(playMinutes, operation, questionCount, salt, hash).Validated();
+        return new AppSettings(playMinutes, level, questionCount, salt, hash).Validated();
     }
 
     public AppSettings WithPin(string pin)
@@ -35,7 +35,7 @@ internal sealed record AppSettings(
     {
         if (PlayMinutes is < MinPlayMinutes or > MaxPlayMinutes
             || QuestionCount is < MinQuestions or > MaxQuestions
-            || !Enum.IsDefined(Operation)
+            || !DifficultyLevel.IsValid(Level)
             || string.IsNullOrEmpty(PinSalt)
             || string.IsNullOrEmpty(PinHash))
         {
