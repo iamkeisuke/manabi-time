@@ -7,5 +7,8 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="..\ManabiTime\TimerProgress.cs" Link="TimerProgress.cs" />
+    <Compile Include="..\ManabiTime\LearningSession.cs" Link="LearningSession.cs" />
+    <Compile Include="..\ManabiTime\FuriganaParser.cs" Link="FuriganaParser.cs" />
+    <Compile Include="..\ManabiTime\ChildMessages.cs" Link="ChildMessages.cs" />
   </ItemGroup>
 </Project>
