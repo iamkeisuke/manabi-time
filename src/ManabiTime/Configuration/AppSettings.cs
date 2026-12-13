@@ -2,6 +2,7 @@
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using ManabiTime.Diagnostics;
 using ManabiTime.Learning;
 using ManabiTime.Learning.Ai;
 using AiEndpointValidator = ManabiTime.Learning.Ai.AiEndpoint;
@@ -25,6 +26,7 @@ internal sealed record AppSettings(
     public int ReadingQuestionsPerPassage { get; init; } = DefaultReadingQuestionsPerPassage;
     public string? AiEndpoint { get; init; }
     public string? AiDeployment { get; init; }
+    public int LogMaxSizeMiB { get; init; } = LocalLog.DefaultMaxSizeMiB;
 
     public bool HasAiEndpoint => AiEndpoint is not null && AiDeployment is not null;
 
@@ -54,6 +56,7 @@ internal sealed record AppSettings(
             || !Mix.IsValid
             || !Enum.IsDefined(ReadingCount)
             || ReadingQuestionsPerPassage is < QuestionPlanner.MinReadingQuestionsPerPassage or > QuestionPlanner.MaxReadingQuestionsPerPassage
+            || LogMaxSizeMiB < 1
             || (AiEndpoint is not null && (!AiEndpointValidator.TryNormalize(AiEndpoint, out string endpoint) || endpoint != AiEndpoint))
             || (AiDeployment is not null && !AiEndpointValidator.IsValidDeployment(AiDeployment))
             || string.IsNullOrEmpty(PinSalt)

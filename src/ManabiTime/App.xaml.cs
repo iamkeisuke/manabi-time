@@ -1,6 +1,7 @@
 ﻿using System.IO;
 using System.Windows;
 using ManabiTime.Configuration;
+using ManabiTime.Diagnostics;
 using ManabiTime.Presentation;
 
 namespace ManabiTime;
@@ -14,6 +15,7 @@ public partial class App : Application
     private EventWaitHandle? activateEvent;
     private RegisteredWaitHandle? activateWait;
     private AppController? controller;
+    private bool loggingStarted;
 
     protected override void OnStartup(StartupEventArgs e)
     {
@@ -37,6 +39,8 @@ public partial class App : Application
             return;
         }
 
+        loggingStarted = true;
+        LocalLog.Shared.WriteFailed += OnLogWriteFailed;
         var store = new SettingsStore(SettingsStore.DefaultPath);
         AppSettings? settings = LoadSettings(store);
         if (settings is null)
@@ -52,6 +56,8 @@ public partial class App : Application
             store.Save(settings);
         }
 
+        LocalLog.Shared.SetMaxSizeMiB(settings.LogMaxSizeMiB);
+        LocalLog.Shared.Write("AppStarted", new { LearnNow = learnNow });
         controller = new AppController(store, settings);
         _ = controller.CheckAiAsync(notify: true);
         if (learnNow)
@@ -77,6 +83,12 @@ public partial class App : Application
 
     protected override void OnExit(ExitEventArgs e)
     {
+        if (loggingStarted)
+        {
+            LocalLog.Shared.Write("AppStopped", new { e.ApplicationExitCode });
+            LocalLog.Shared.WriteFailed -= OnLogWriteFailed;
+        }
+
         CleanUp();
         base.OnExit(e);
     }
@@ -89,12 +101,26 @@ public partial class App : Application
         }
         catch (Exception ex) when (ex is InvalidDataException or IOException or UnauthorizedAccessException)
         {
+            LocalLog.Shared.Write("SettingsLoadFailed", new { Error = ex.GetType().Name });
             MessageBox.Show(
                 $"設定ファイルを読み込めませんでした。もう一度設定してください。\n\n{store.FilePath}\n{ex.Message}",
                 "学びタイム", MessageBoxButton.OK, MessageBoxImage.Warning);
             return null;
         }
     }
+
+    private void OnLogWriteFailed(string message) => Dispatcher.BeginInvoke(() =>
+    {
+        if (controller is not null)
+        {
+            controller.ShowLogWarning(message);
+        }
+        else
+        {
+            MessageBox.Show(message, "学びタイム：ログの保存に失敗しました",
+                MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+    });
 
     private void CleanUp()
     {

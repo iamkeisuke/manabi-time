@@ -1,5 +1,7 @@
 using System.Net;
+using System.Text.Json;
 using ManabiTime.Configuration;
+using ManabiTime.Diagnostics;
 using ManabiTime.Learning;
 using ManabiTime.Learning.Ai;
 using ManabiTime.Platform.Windows;
@@ -201,7 +203,7 @@ try
     }
 
     var legacy = (System.Text.Json.Nodes.JsonObject)System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(store.FilePath))!;
-    foreach (string key in new[] { "Mix", "ReadingCount", "ReadingQuestionsPerPassage", "AiEndpoint", "AiDeployment" })
+    foreach (string key in new[] { "Mix", "ReadingCount", "ReadingQuestionsPerPassage", "AiEndpoint", "AiDeployment", "LogMaxSizeMiB" })
     {
         if (!legacy.Remove(key))
         {
@@ -214,7 +216,8 @@ try
         || old.Mix != QuestionMix.MathOnly
         || old.ReadingCount != ReadingCountUnit.PerQuestion
         || old.ReadingQuestionsPerPassage != AppSettings.DefaultReadingQuestionsPerPassage
-        || old.HasAiEndpoint)
+        || old.HasAiEndpoint
+        || old.LogMaxSizeMiB != 20)
     {
         throw new InvalidOperationException("Settings from the first release should load with defaults.");
     }
@@ -224,7 +227,8 @@ try
         Mix = new QuestionMix(2, 1, 1, 0),
         ReadingCount = ReadingCountUnit.PerPassage,
         AiEndpoint = "https://example.openai.azure.com",
-        AiDeployment = "gpt-mini"
+        AiDeployment = "gpt-mini",
+        LogMaxSizeMiB = 50
     };
     store.Save(withAi.Validated());
     if (store.Load() != withAi)
@@ -250,6 +254,8 @@ try
         saved with { Mix = new QuestionMix(0, 0, 0, 0) },
         saved with { Mix = new QuestionMix(11, 0, 0, 0) },
         saved with { ReadingQuestionsPerPassage = 6 },
+        saved with { LogMaxSizeMiB = 0 },
+        saved with { LogMaxSizeMiB = -1 },
         saved with { AiEndpoint = "http://example.openai.azure.com" },
         saved with { AiEndpoint = "https://example.openai.azure.com/openai/v1" },
         saved with { AiDeployment = "bad name" }
@@ -496,7 +502,98 @@ static string Json(object value) => System.Text.Json.JsonSerializer.Serialize(va
     }
 }
 
+string logTestDir = Path.Combine(Path.GetTempPath(), "ManabiTime.LogTests." + Guid.NewGuid().ToString("N"));
+try
 {
+    var log = new LocalLog(logTestDir, 1);
+    var failures = new List<string>();
+    log.WriteFailed += failures.Add;
+    string payload = string.Concat(Enumerable.Repeat("学", 70_000));
+    for (int i = 0; i < 12; i++)
+    {
+        log.Write("Rotation", new { Index = i, Payload = payload });
+        if (Directory.GetFiles(logTestDir).Sum(path => new FileInfo(path).Length) > 1024 * 1024)
+        {
+            throw new InvalidOperationException("UTF-8 log bytes must never exceed the total capacity.");
+        }
+    }
+
+    string[] files = Directory.GetFiles(logTestDir);
+    int[] retained = files.SelectMany(File.ReadLines).Select(line =>
+    {
+        using JsonDocument entry = JsonDocument.Parse(line);
+        JsonElement details = entry.RootElement.GetProperty("Details");
+        if (details.GetProperty("Payload").GetString() != payload)
+        {
+            throw new InvalidOperationException("Rotating logs must preserve complete Unicode entries.");
+        }
+
+        return details.GetProperty("Index").GetInt32();
+    }).Order().ToArray();
+    if (files.Length != 4 || !retained.SequenceEqual(new[] { 8, 9, 10, 11 }) || failures.Count != 0)
+    {
+        throw new InvalidOperationException("Rotation must retain the newest four files and delete older entries.");
+    }
+
+    string large = new('x', 700_000);
+    log.Write("Large", new { Payload = large });
+    using (JsonDocument entry = JsonDocument.Parse(File.ReadAllText(Path.Combine(logTestDir, "app.jsonl"))))
+    {
+        if (entry.RootElement.GetProperty("Details").GetProperty("Payload").GetString() != large
+            || Directory.GetFiles(logTestDir).Sum(path => new FileInfo(path).Length) > 1024 * 1024)
+        {
+            throw new InvalidOperationException("Entries larger than the rotation target must stay complete within the total limit.");
+        }
+    }
+
+    string before = File.ReadAllText(Path.Combine(logTestDir, "app.jsonl"));
+    log.Write("Oversized", new { Payload = new string('x', 1024 * 1024) });
+    log.Write("Oversized", new { Payload = new string('x', 1024 * 1024) });
+    if (failures.Count != 1 || File.ReadAllText(Path.Combine(logTestDir, "app.jsonl")) != before)
+    {
+        throw new InvalidOperationException("Oversized entries must report failure without truncating data or repeatedly notifying.");
+    }
+
+    log.Write("Recovered", new { });
+    log.Write("Oversized", new { Payload = new string('x', 1024 * 1024) });
+    if (failures.Count != 2)
+    {
+        throw new InvalidOperationException("A new logging failure after recovery must notify again.");
+    }
+
+    log.SetMaxSizeMiB(2);
+    log.Write("BeforeShrink", new { Payload = new string('x', 1_200_000) });
+    log.SetMaxSizeMiB(1);
+    if (Directory.GetFiles(logTestDir).Sum(path => new FileInfo(path).Length) > 1024 * 1024)
+    {
+        throw new InvalidOperationException("Reducing capacity must immediately prune old logs to the new limit.");
+    }
+
+    var concurrentLog = new LocalLog(Path.Combine(logTestDir, "concurrent"), 1);
+    await Task.WhenAll(Enumerable.Range(0, 100).Select(i =>
+        Task.Run(() => concurrentLog.Write("Concurrent", new { Index = i }))));
+    int[] indices = File.ReadLines(Path.Combine(concurrentLog.DirectoryPath, "app.jsonl")).Select(line =>
+    {
+        using JsonDocument entry = JsonDocument.Parse(line);
+        return entry.RootElement.GetProperty("Details").GetProperty("Index").GetInt32();
+    }).Order().ToArray();
+    if (!indices.SequenceEqual(Enumerable.Range(0, 100)))
+    {
+        throw new InvalidOperationException("Concurrent writes must not lose or interleave entries.");
+    }
+}
+finally
+{
+    if (Directory.Exists(logTestDir))
+    {
+        Directory.Delete(logTestDir, recursive: true);
+    }
+}
+
+string aiLogDir = Path.Combine(Path.GetTempPath(), "ManabiTime.AiLogTests." + Guid.NewGuid().ToString("N"));
+try
+{
+    var aiLog = new LocalLog(aiLogDir);
     if (!AiEndpoint.TryNormalize(" https://example.openai.azure.com/openai/v1/ ", out string normalized)
         || normalized != "https://example.openai.azure.com"
         || AiEndpoint.TryNormalize("http://example.openai.azure.com", out _)
@@ -509,8 +606,9 @@ static string Json(object value) => System.Text.Json.JsonSerializer.Serialize(va
 
     var handler = new FakeHandler(HttpStatusCode.OK,
         """{"choices":[{"finish_reason":"stop","message":{"content":"{\"ok\":true}"}}]}""");
-    var client = new AzureOpenAiClient(new HttpClient(handler), new AiConnection("https://example.openai.azure.com", "dep", "secret"));
-    string content = await client.GetJsonAsync(JapaneseQuestionFactory.CreateKanjiRequest(1, '一', KanjiQuestionType.Reading), CancellationToken.None);
+    var client = new AzureOpenAiClient(new HttpClient(handler), new AiConnection("https://example.openai.azure.com", "dep", "secret"), aiLog);
+    AiQuestionRequest loggedRequest = JapaneseQuestionFactory.CreateKanjiRequest(1, '一', KanjiQuestionType.Reading);
+    string content = await client.GetJsonAsync(loggedRequest, CancellationToken.None);
     if (content != """{"ok":true}"""
         || handler.LastRequest?.RequestUri?.ToString() != "https://example.openai.azure.com/openai/v1/chat/completions"
         || handler.LastRequest.Headers.GetValues("api-key").Single() != "secret"
@@ -518,6 +616,29 @@ static string Json(object value) => System.Text.Json.JsonSerializer.Serialize(va
         || !handler.LastBody.Contains("json_schema"))
     {
         throw new InvalidOperationException("Azure OpenAI request was not built correctly.");
+    }
+
+    string logPath = Path.Combine(aiLogDir, "app.jsonl");
+    string[] exchange = File.ReadAllLines(logPath);
+    using (JsonDocument requestEntry = JsonDocument.Parse(exchange[0]))
+    using (JsonDocument responseEntry = JsonDocument.Parse(exchange[1]))
+    {
+        JsonElement requestDetails = requestEntry.RootElement.GetProperty("Details");
+        JsonElement responseDetails = responseEntry.RootElement.GetProperty("Details");
+        JsonElement loggedMessages = requestDetails.GetProperty("Body").GetProperty("messages");
+        if (exchange.Length != 2
+            || requestEntry.RootElement.GetProperty("Event").GetString() != "AiRequest"
+            || responseEntry.RootElement.GetProperty("Event").GetString() != "AiResponse"
+            || loggedMessages[0].GetProperty("content").GetString() != loggedRequest.SystemPrompt
+            || loggedMessages[1].GetProperty("content").GetString() != loggedRequest.UserPrompt
+            || requestDetails.GetProperty("Body").GetProperty("response_format").GetProperty("type").GetString() != "json_schema"
+            || responseDetails.GetProperty("Body").GetString() != """{"choices":[{"finish_reason":"stop","message":{"content":"{\"ok\":true}"}}]}"""
+            || responseDetails.GetProperty("StatusCode").GetInt32() != 200
+            || requestDetails.GetProperty("RequestId").GetString() != responseDetails.GetProperty("RequestId").GetString()
+            || File.ReadAllText(logPath).Contains("secret"))
+        {
+            throw new InvalidOperationException("AI logs must contain complete prompts, schema and raw response with a shared ID, but no API key.");
+        }
     }
 
     foreach ((HttpStatusCode status, string body, AiFailure expected, AiAvailability availability) in new[]
@@ -529,7 +650,7 @@ static string Json(object value) => System.Text.Json.JsonSerializer.Serialize(va
         (HttpStatusCode.ServiceUnavailable, "", AiFailure.Server, AiAvailability.Unverified)
     })
     {
-        var failing = new AzureOpenAiClient(new HttpClient(new FakeHandler(status, body)), new AiConnection("https://example.openai.azure.com", "dep", "secret"));
+        var failing = new AzureOpenAiClient(new HttpClient(new FakeHandler(status, body)), new AiConnection("https://example.openai.azure.com", "dep", "secret"), aiLog);
         try
         {
             await failing.CheckAsync(CancellationToken.None);
@@ -542,11 +663,142 @@ static string Json(object value) => System.Text.Json.JsonSerializer.Serialize(va
                 throw new InvalidOperationException($"{status} should make AI {availability}.");
             }
         }
+
+        string[] failedExchange = File.ReadAllLines(logPath).TakeLast(3).ToArray();
+        using JsonDocument failedRequest = JsonDocument.Parse(failedExchange[0]);
+        using JsonDocument failedResponse = JsonDocument.Parse(failedExchange[1]);
+        using JsonDocument failureEntry = JsonDocument.Parse(failedExchange[2]);
+        JsonElement responseDetails = failedResponse.RootElement.GetProperty("Details");
+        if (failedResponse.RootElement.GetProperty("Event").GetString() != "AiResponse"
+            || responseDetails.GetProperty("Body").GetString() != body
+            || responseDetails.GetProperty("StatusCode").GetInt32() != (int)status
+            || failedRequest.RootElement.GetProperty("Details").GetProperty("RequestId").GetString()
+                != responseDetails.GetProperty("RequestId").GetString()
+            || failureEntry.RootElement.GetProperty("Details").GetProperty("Failure").GetString() != expected.ToString())
+        {
+            throw new InvalidOperationException("Unsuccessful HTTP responses must be logged before error classification.");
+        }
+    }
+
+    foreach (string rawResponse in new[]
+    {
+        "This is not JSON.\n生成に失敗しました。",
+        """{"choices":[{"finish_reason":"content_filter","message":{"content":null}}]}"""
+    })
+    {
+        var invalid = new AzureOpenAiClient(new HttpClient(new FakeHandler(HttpStatusCode.OK, rawResponse)),
+            new AiConnection("https://example.openai.azure.com", "dep", "test-api-key"), aiLog);
+        try
+        {
+            await invalid.CheckAsync(CancellationToken.None);
+            throw new InvalidOperationException("Invalid or filtered responses must fail.");
+        }
+        catch (AiException ex) when (ex.Failure is AiFailure.InvalidResponse or AiFailure.ContentFiltered)
+        {
+        }
+
+        using JsonDocument entry = JsonDocument.Parse(File.ReadAllLines(logPath)[^2]);
+        if (entry.RootElement.GetProperty("Event").GetString() != "AiResponse"
+            || entry.RootElement.GetProperty("Details").GetProperty("Body").GetString() != rawResponse)
+        {
+            throw new InvalidOperationException("Raw invalid and filtered responses must be preserved before parsing.");
+        }
+    }
+
+    {
+        string key = "test-api-key-\"\\値";
+        string echoed = Json(new Dictionary<string, object>
+        {
+            ["choices"] = new[]
+            {
+                new Dictionary<string, object>
+                {
+                    ["message"] = new Dictionary<string, object> { ["content"] = key }
+                }
+            }
+        });
+        var redactingHandler = new FakeHandler(HttpStatusCode.OK, echoed);
+        var redacting = new AzureOpenAiClient(new HttpClient(redactingHandler),
+            new AiConnection("https://example.openai.azure.com", "dep", key), aiLog);
+        AiQuestionRequest request = loggedRequest with { UserPrompt = "Keep this request: " + key };
+        if (await redacting.GetJsonAsync(request, CancellationToken.None) != key)
+        {
+            throw new InvalidOperationException("Log redaction must not alter the actual response.");
+        }
+
+        string[] redacted = File.ReadAllLines(logPath).TakeLast(2).ToArray();
+        using JsonDocument requestEntry = JsonDocument.Parse(redacted[0]);
+        using JsonDocument responseEntry = JsonDocument.Parse(redacted[1]);
+        string? loggedPrompt = requestEntry.RootElement.GetProperty("Details").GetProperty("Body")
+            .GetProperty("messages")[1].GetProperty("content").GetString();
+        string? loggedResponse = responseEntry.RootElement.GetProperty("Details").GetProperty("Body").GetString();
+        if (loggedPrompt != "Keep this request: [REDACTED]"
+            || loggedResponse is null || !loggedResponse.Contains("[REDACTED]")
+            || loggedResponse.Contains(key) || loggedResponse.Contains(JsonSerializer.Serialize(key)[1..^1])
+            || System.Text.Json.Nodes.JsonNode.Parse(redactingHandler.LastBody!)?["messages"]?[1]?["content"]?.GetValue<string>() != request.UserPrompt)
+        {
+            throw new InvalidOperationException("Raw and JSON-escaped API keys must be redacted only in logs.");
+        }
+    }
+
+    foreach (Exception error in new Exception[]
+    {
+        new HttpRequestException("test-api-key should not be logged"),
+        new OperationCanceledException("test-api-key should not be logged")
+    })
+    {
+        using var cancellation = new CancellationTokenSource();
+        if (error is OperationCanceledException)
+        {
+            cancellation.Cancel();
+        }
+
+        var disconnected = new AzureOpenAiClient(new HttpClient(new ErrorHandler(error)),
+            new AiConnection("https://example.openai.azure.com", "dep", "test-api-key"), aiLog);
+        try
+        {
+            await disconnected.CheckAsync(cancellation.Token);
+            throw new InvalidOperationException("Failed requests must preserve their error behavior.");
+        }
+        catch (AiException ex) when (error is HttpRequestException && ex.Failure == AiFailure.Network)
+        {
+        }
+        catch (OperationCanceledException) when (error is OperationCanceledException)
+        {
+        }
+
+        string[] failed = File.ReadAllLines(logPath).TakeLast(2).ToArray();
+        using JsonDocument requestEntry = JsonDocument.Parse(failed[0]);
+        using JsonDocument failureEntry = JsonDocument.Parse(failed[1]);
+        if (requestEntry.RootElement.GetProperty("Event").GetString() != "AiRequest"
+            || failureEntry.RootElement.GetProperty("Event").GetString() != "AiFailure"
+            || failureEntry.RootElement.GetProperty("Details").GetProperty("Failure").GetString()
+                != (error is HttpRequestException ? "Network" : "Canceled")
+            || failed.Any(line => line.Contains("test-api-key")))
+        {
+            throw new InvalidOperationException("Network errors and cancellations must be logged without exception secrets.");
+        }
+    }
+
+    {
+        string blockedPath = Path.Combine(aiLogDir, "blocked");
+        File.WriteAllText(blockedPath, "This is a file, not a directory.");
+        var blockedLog = new LocalLog(blockedPath);
+        var warnings = new List<string>();
+        blockedLog.WriteFailed += warnings.Add;
+        var working = new AzureOpenAiClient(new HttpClient(new FakeHandler(HttpStatusCode.OK,
+            """{"choices":[{"message":{"content":"OK"}}]}""")),
+            new AiConnection("https://example.openai.azure.com", "dep", "test-api-key"), blockedLog);
+        await working.CheckAsync(CancellationToken.None);
+        if (warnings.Count != 1 || !warnings[0].Contains(blockedPath))
+        {
+            throw new InvalidOperationException("Log failures must notify without breaking AI or repeatedly warning.");
+        }
     }
 
     // Invalid output falls back to math worth the same number of 問.
     var garbage = new AzureOpenAiClient(new HttpClient(new FakeHandler(HttpStatusCode.OK,
-        """{"choices":[{"finish_reason":"stop","message":{"content":"{}"}}]}""")), new AiConnection("https://example.openai.azure.com", "dep", "k"));
+        """{"choices":[{"finish_reason":"stop","message":{"content":"{}"}}]}""")), new AiConnection("https://example.openai.azure.com", "dep", "k"), aiLog);
     var generator = new QuestionGenerator(1, garbage, new Random(1), CancellationToken.None);
     LearningUnit fallback = await generator.CreateAsync(new PlannedUnit(QuestionKind.StoryReading, 3, 3));
     if (fallback.Kind != QuestionKind.Math || fallback.Questions.Count != 3 || !generator.AiEnabled)
@@ -588,7 +840,8 @@ static string Json(object value) => System.Text.Json.JsonSerializer.Serialize(va
         var repairHandler = new FakeHandler(HttpStatusCode.OK,
             Chat(Reading("議だ。" + passage)), // 議 is unlearned at level 1 and has no furigana.
             Chat(Reading(passage)));
-        var repairClient = new AzureOpenAiClient(new HttpClient(repairHandler), new AiConnection("https://example.openai.azure.com", "dep", "k"));
+        var repairClient = new AzureOpenAiClient(new HttpClient(repairHandler), new AiConnection("https://example.openai.azure.com", "dep", "repair-key"), aiLog);
+        int entriesBeforeRepair = File.ReadAllLines(logPath).Length;
         var repairGenerator = new QuestionGenerator(1, repairClient, new Random(1), CancellationToken.None);
         LearningUnit repaired = await repairGenerator.CreateAsync(new PlannedUnit(QuestionKind.StoryReading, 1, 1));
         if (repaired.Kind != QuestionKind.StoryReading
@@ -598,16 +851,37 @@ static string Json(object value) => System.Text.Json.JsonSerializer.Serialize(va
         {
             throw new InvalidOperationException("Invalid output must be repaired by a follow-up request.");
         }
+
+        string[] repairEntries = File.ReadAllLines(logPath).Skip(entriesBeforeRepair).ToArray();
+        using JsonDocument repairRequest = JsonDocument.Parse(repairEntries[2]);
+        using JsonDocument originalResponse = JsonDocument.Parse(repairEntries[1]);
+        using JsonDocument repairedResponse = JsonDocument.Parse(repairEntries[3]);
+        if (repairEntries.Length != 4
+            || !System.Text.Json.Nodes.JsonNode.DeepEquals(
+                System.Text.Json.Nodes.JsonNode.Parse(repairRequest.RootElement.GetProperty("Details").GetProperty("Body").GetRawText()),
+                System.Text.Json.Nodes.JsonNode.Parse(repairHandler.LastBody!))
+            || originalResponse.RootElement.GetProperty("Details").GetProperty("Body").GetString() != Chat(Reading("議だ。" + passage))
+            || repairedResponse.RootElement.GetProperty("Details").GetProperty("Body").GetString() != Chat(Reading(passage)))
+        {
+            throw new InvalidOperationException("Every repair request and response must be logged in full.");
+        }
     }
 
     // An invalid key disables AI for the rest of the session.
     AiException? reported = null;
-    var unauthorized = new AzureOpenAiClient(new HttpClient(new FakeHandler(HttpStatusCode.Unauthorized, "")), new AiConnection("https://example.openai.azure.com", "dep", "k"));
+    var unauthorized = new AzureOpenAiClient(new HttpClient(new FakeHandler(HttpStatusCode.Unauthorized, "")), new AiConnection("https://example.openai.azure.com", "dep", "k"), aiLog);
     var disabled = new QuestionGenerator(1, unauthorized, new Random(1), CancellationToken.None, onFailure: ex => reported = ex);
     LearningUnit replaced = await disabled.CreateAsync(new PlannedUnit(QuestionKind.Kanji, 1, 1));
     if (replaced.Kind != QuestionKind.Math || replaced.Questions.Count != 1 || disabled.AiEnabled || reported?.Failure != AiFailure.Unauthorized)
     {
         throw new InvalidOperationException("An invalid key must disable AI questions.");
+    }
+}
+finally
+{
+    if (Directory.Exists(aiLogDir))
+    {
+        Directory.Delete(aiLogDir, recursive: true);
     }
 }
 
@@ -644,4 +918,11 @@ internal sealed class FakeHandler(HttpStatusCode status, params string[] bodies)
         RequestCount++;
         return new HttpResponseMessage(status) { Content = new StringContent(body) };
     }
+
+}
+
+internal sealed class ErrorHandler(Exception error) : HttpMessageHandler
+{
+    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+        Task.FromException<HttpResponseMessage>(error);
 }

@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Windows;
 using System.Windows.Threading;
 using ManabiTime.Configuration;
+using ManabiTime.Diagnostics;
 using ManabiTime.Learning;
 using ManabiTime.Learning.Ai;
 using ManabiTime.Platform.Windows;
@@ -79,6 +80,9 @@ internal sealed class AppController : IDisposable
     public void ShowRunningNotice() =>
         trayIcon.ShowBalloonTip(3000, "学びタイム", "学びタイムは動いています。右クリックで設定を変更できます。", Forms.ToolTipIcon.Info);
 
+    public void ShowLogWarning(string message) =>
+        trayIcon.ShowBalloonTip(10000, "学びタイム：ログの保存に失敗しました", message, Forms.ToolTipIcon.Warning);
+
     // Checks whether AI questions can be used. Problems are shown as a tray notification and in the menu,
     // never as a dialog, so a child playing a game is not interrupted.
     public async Task CheckAiAsync(bool notify)
@@ -152,6 +156,7 @@ internal sealed class AppController : IDisposable
         {
             store.Save(updated);
             settings = updated;
+            LocalLog.Shared.SetMaxSizeMiB(settings.LogMaxSizeMiB);
             StartTimer();
             _ = CheckAiAsync(notify: true);
         }

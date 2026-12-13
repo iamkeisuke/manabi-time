@@ -81,6 +81,26 @@ APIキーは資格情報マネージャーに保存します。アンインス�
 
 暗証番号を忘れた場合は、学びタイムを終了（またはサインアウト）してから `settings.json` を削除し、もう一度起動すると初期設定からやり直せます。
 
+### ローカルログ
+
+`%LOCALAPPDATA%\ManabiTime\logs` に、UTF-8のJSON Lines形式でログを保存します。
+現在のログは `app.jsonl`、古いログは `app.1.jsonl`〜`app.3.jsonl`（数字が大きいほど古い）です。
+既定の合計容量上限は **20 MiB** で、古いファイルから削除します。
+
+- AIへのリクエスト本文（システムプロンプト・ユーザープロンプト・JSONスキーマ）とHTTPレスポンス本文を全文保存します。
+  接続確認・再試行・修正依頼も対象です。エラーレスポンスやJSONとして読めないレスポンスも保存します。
+  各送受信は `RequestId` で対応付け、日時・HTTPステータス・通信失敗やキャンセルの種別も記録します。
+- アプリの起動・終了と設定の読み込み失敗も記録します。
+- APIキーやHTTPヘッダー、暗証番号、子どもの回答は記録しません。本文にAPIキーが含まれる場合は `[REDACTED]` に置き換えます。
+  プロンプトと生成された文章は端末内に残るため、ログを共有する前に内容を確認してください。
+- ログは無期限には保持しません。1件が合計容量上限を超える場合は、その記録を切り詰めずに保存失敗として扱います。
+  書き込み失敗時は保護者向けに通知し、タイマー・学習・AI通信は継続します。受信できなかったレスポンス本文は保存できません。
+- ログもアンインストール時に削除されます。
+
+容量上限を変更するには、アプリを終了してから `settings.json` の `LogMaxSizeMiB` を正の整数に変更し、再起動してください
+（例：`"LogMaxSizeMiB": 50`）。この項目がない古い設定では20 MiBを使います。
+上限を小さくすると、起動時に古いログを削除して新しい上限に収めます。設定画面で保存してもこの値は維持されます。
+
 ## インストール
 
 `ManabiTime-Setup-<バージョン>.exe` を実行します。管理者権限は不要で、現在のユーザーにだけインストールされます
@@ -121,6 +141,7 @@ dotnet run --project .\src\ManabiTime -- --learn-now
 | [`Learning/Ai`](./src/ManabiTime/Learning/Ai) | 漢字・読解の問題生成と検証、Azure OpenAI 連携 |
 | [`Timing`](./src/ManabiTime/Timing) | 残り時間と予告の判定 |
 | [`Configuration`](./src/ManabiTime/Configuration) | 設定の読み書き、保護者用暗証番号の検証 |
+| [`Diagnostics`](./src/ManabiTime/Diagnostics) | 容量制限付きローカルログ、保存失敗の通知 |
 | [`Text`](./src/ManabiTime/Text) | 子ども向けの文言、ふりがな記法の解析 |
 | [`Presentation`](./src/ManabiTime/Presentation) | WPF の画面・ダイアログ、ふりがなの描画 |
 | [`Platform/Windows`](./src/ManabiTime/Platform/Windows) | モニター制御と Windows 資格情報マネージャー連携 |

@@ -6,6 +6,7 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="..\..\src\ManabiTime\Diagnostics\LocalLog.cs" Link="Diagnostics\LocalLog.cs" />
     <Compile Include="..\..\src\ManabiTime\Configuration\AppSettings.cs" Link="Configuration\AppSettings.cs" />
     <Compile Include="..\..\src\ManabiTime\Learning\LearningSession.cs" Link="Learning\LearningSession.cs" />
     <Compile Include="..\..\src\ManabiTime\Learning\QuestionMix.cs" Link="Learning\QuestionMix.cs" />

@@ -1,8 +1,11 @@
+using System.IO;
 using System.Net;
 using System.Net.Http;
 using System.Text;
+using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using ManabiTime.Diagnostics;
 
 namespace ManabiTime.Learning.Ai;
 
@@ -67,9 +70,14 @@ internal static class AiEndpoint
 }
 
 // Calls the Azure OpenAI v1 Chat Completions API with structured outputs.
-internal sealed class AzureOpenAiClient(HttpClient http, AiConnection connection)
+internal sealed class AzureOpenAiClient(HttpClient http, AiConnection connection, LocalLog? log = null)
 {
     public static readonly TimeSpan RequestTimeout = TimeSpan.FromSeconds(90);
+    private static readonly JsonSerializerOptions RelaxedJsonOptions = new()
+    {
+        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping
+    };
+    private readonly LocalLog log = log ?? LocalLog.Shared;
 
     public async Task CheckAsync(CancellationToken cancellationToken)
     {
@@ -105,8 +113,13 @@ internal sealed class AzureOpenAiClient(HttpClient http, AiConnection connection
 
     private async Task<string> SendAsync(JsonObject body, CancellationToken cancellationToken)
     {
+        string requestId = Guid.NewGuid().ToString("N");
+        string requestBody = body.ToJsonString();
+        log.Write("AiRequest", new { RequestId = requestId, Body = RedactNode(body) });
+
         if (!AiEndpoint.TryNormalize(connection.Endpoint, out string endpoint))
         {
+            LogFailure(requestId, "InvalidEndpoint");
             throw new AiException(AiFailure.NotFound, "The endpoint URL is invalid.");
         }
 
@@ -114,32 +127,47 @@ internal sealed class AzureOpenAiClient(HttpClient http, AiConnection connection
         timeout.CancelAfter(RequestTimeout);
         using var message = new HttpRequestMessage(HttpMethod.Post, $"{endpoint}/openai/v1/chat/completions")
         {
-            Content = new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json")
+            Content = new StringContent(requestBody, Encoding.UTF8, "application/json")
         };
         message.Headers.Add("api-key", connection.ApiKey);
 
-        HttpResponseMessage response;
         string text;
         try
         {
-            response = await http.SendAsync(message, timeout.Token).ConfigureAwait(false);
+            using HttpResponseMessage response = await http.SendAsync(message, timeout.Token).ConfigureAwait(false);
             text = await response.Content.ReadAsStringAsync(timeout.Token).ConfigureAwait(false);
+            log.Write("AiResponse", new
+            {
+                RequestId = requestId,
+                StatusCode = (int)response.StatusCode,
+                Body = Redact(text)
+            });
+            if (!response.IsSuccessStatusCode)
+            {
+                AiFailure failure = ClassifyStatus(response.StatusCode, text);
+                LogFailure(requestId, failure.ToString());
+                throw new AiException(failure, $"Azure OpenAI returned {(int)response.StatusCode}.");
+            }
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
+            LogFailure(requestId, "Timeout");
             throw new AiException(AiFailure.Network, "The request timed out.");
+        }
+        catch (OperationCanceledException)
+        {
+            LogFailure(requestId, "Canceled");
+            throw;
         }
         catch (HttpRequestException ex)
         {
+            LogFailure(requestId, "Network");
             throw new AiException(AiFailure.Network, "Could not reach Azure OpenAI.", ex);
         }
-
-        using (response)
+        catch (IOException ex)
         {
-            if (!response.IsSuccessStatusCode)
-            {
-                throw new AiException(ClassifyStatus(response.StatusCode, text), $"Azure OpenAI returned {(int)response.StatusCode}.");
-            }
+            LogFailure(requestId, "ResponseRead");
+            throw new AiException(AiFailure.Network, "The response could not be received.", ex);
         }
 
         try
@@ -147,19 +175,57 @@ internal sealed class AzureOpenAiClient(HttpClient http, AiConnection connection
             JsonNode? choice = JsonNode.Parse(text)?["choices"]?[0];
             if (choice?["finish_reason"]?.GetValue<string>() == "content_filter")
             {
+                LogFailure(requestId, "ContentFiltered");
                 throw new AiException(AiFailure.ContentFiltered, "The response was filtered.");
             }
 
             string? content = choice?["message"]?["content"]?.GetValue<string>();
-            return string.IsNullOrWhiteSpace(content)
-                ? throw new AiException(AiFailure.InvalidResponse, "The response has no content.")
-                : content;
+            if (string.IsNullOrWhiteSpace(content))
+            {
+                LogFailure(requestId, "InvalidResponse");
+                throw new AiException(AiFailure.InvalidResponse, "The response has no content.");
+            }
+
+            return content;
         }
         catch (Exception ex) when (ex is JsonException or InvalidOperationException or FormatException)
         {
+            LogFailure(requestId, "InvalidResponse");
             throw new AiException(AiFailure.InvalidResponse, "The response could not be read.", ex);
         }
     }
+
+    private string Redact(string text) => string.IsNullOrEmpty(connection.ApiKey)
+        ? text
+        : text.Replace(connection.ApiKey, "[REDACTED]", StringComparison.Ordinal)
+            .Replace(JsonSerializer.Serialize(connection.ApiKey)[1..^1], "[REDACTED]", StringComparison.Ordinal)
+            .Replace(JsonSerializer.Serialize(connection.ApiKey, RelaxedJsonOptions)[1..^1], "[REDACTED]", StringComparison.Ordinal);
+
+    private JsonNode? RedactNode(JsonNode? node)
+    {
+        if (node is JsonObject obj)
+        {
+            var result = new JsonObject();
+            foreach ((string key, JsonNode? value) in obj)
+            {
+                result[key] = RedactNode(value);
+            }
+
+            return result;
+        }
+
+        if (node is JsonArray array)
+        {
+            return new JsonArray(array.Select(RedactNode).ToArray());
+        }
+
+        return node is JsonValue json && json.TryGetValue(out string? text)
+            ? JsonValue.Create(Redact(text))
+            : node?.DeepClone();
+    }
+
+    private void LogFailure(string requestId, string failure) =>
+        log.Write("AiFailure", new { RequestId = requestId, Failure = failure });
 
     private static AiFailure ClassifyStatus(HttpStatusCode status, string body) => status switch
     {
