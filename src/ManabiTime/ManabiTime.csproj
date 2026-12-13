@@ -18,6 +18,8 @@
     <Using Remove="System.Drawing" />
     <EmbeddedResource Include="..\..\installer\update-public-key.pem" LogicalName="ManabiTime.UpdatePublicKey.pem"
                       Condition="Exists('..\..\installer\update-public-key.pem')" />
+    <None Update="Configuration\reading-themes.json" TargetPath="reading-themes.json"
+          CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
   </ItemGroup>
 
 </Project>

@@ -504,6 +504,36 @@ static string Json(object value) => System.Text.Json.JsonSerializer.Serialize(va
     }
 }
 
+DirectoryInfo themeTestDir = Directory.CreateTempSubdirectory("ManabiTime.ReadingThemes.");
+try
+{
+    var themeLog = new LocalLog(Path.Combine(themeTestDir.FullName, "logs"));
+    ReadingThemes? bundled = ReadingThemes.Load(Path.Combine(AppContext.BaseDirectory, ReadingThemes.FileName), themeLog);
+    if (bundled is null || bundled.Story.Length != 300 || bundled.Expository.Length != 300)
+    {
+        throw new InvalidOperationException("The shipped reading catalog must load with 300 themes per genre.");
+    }
+
+    string customPath = Path.Combine(themeTestDir.FullName, ReadingThemes.FileName);
+    File.WriteAllText(customPath, """{"story":["紙の船の旅"],"expository":["紙の折り目"]}""");
+    ReadingThemes? custom = ReadingThemes.Load(customPath, themeLog);
+    if (custom is null || custom.Story.Single() != "紙の船の旅" || custom.Expository.Single() != "紙の折り目")
+    {
+        throw new InvalidOperationException("Reading themes must come from the file, not built-in lists.");
+    }
+
+    File.WriteAllText(customPath, """{"story":["紙の船の旅","紙の船の旅"],"expository":["紙の折り目"]}""");
+    if (ReadingThemes.Load(customPath, themeLog) is not null
+        || ReadingThemes.Load(Path.Combine(themeTestDir.FullName, "missing.json"), themeLog) is not null)
+    {
+        throw new InvalidOperationException("Missing or invalid catalogs must be rejected.");
+    }
+}
+finally
+{
+    themeTestDir.Delete(recursive: true);
+}
+
 string logTestDir = Path.Combine(Path.GetTempPath(), "ManabiTime.LogTests." + Guid.NewGuid().ToString("N"));
 try
 {

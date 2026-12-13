@@ -9,6 +9,8 @@
     <Compile Include="..\..\src\ManabiTime\Diagnostics\LocalLog.cs" Link="Diagnostics\LocalLog.cs" />
     <Compile Include="..\..\src\ManabiTime\Configuration\AppSettings.cs" Link="Configuration\AppSettings.cs" />
     <Compile Include="..\..\src\ManabiTime\Configuration\PinHasher.cs" Link="Configuration\PinHasher.cs" />
+    <Compile Include="..\..\src\ManabiTime\Configuration\ReadingThemes.cs" Link="Configuration\ReadingThemes.cs" />
+    <None Include="..\..\src\ManabiTime\Configuration\reading-themes.json" Link="reading-themes.json" CopyToOutputDirectory="PreserveNewest" />
     <Compile Include="..\..\src\ManabiTime\Configuration\SettingsStore.cs" Link="Configuration\SettingsStore.cs" />
     <Compile Include="..\..\src\ManabiTime\Learning\DifficultyLevel.cs" Link="Learning\DifficultyLevel.cs" />
     <Compile Include="..\..\src\ManabiTime\Learning\LearningSession.cs" Link="Learning\LearningSession.cs" />

@@ -1,3 +1,7 @@
+using System.IO;
+using ManabiTime.Configuration;
+using ManabiTime.Diagnostics;
+
 namespace ManabiTime.Learning.Ai;
 
 // Creates the questions for one learning session. AI questions that cannot be generated or validated
@@ -6,20 +10,6 @@ internal sealed class QuestionGenerator
 {
     private const int MaxAttempts = 2;
     private const int MaxRepairs = 2;
-
-    private static readonly string[] StoryThemes =
-    [
-        "動物の友だち", "雨の日のできごと", "はじめてのおつかい", "公園での遊び", "畑で野菜を育てる",
-        "なくしたものをさがす", "きょうだいのやりとり", "運動会", "海や川での遊び", "雪の日",
-        "家のお手伝い", "友だちとのけんかと仲直り", "ふしぎな生き物との出会い", "夏まつり", "図書館での発見"
-    ];
-
-    private static readonly string[] ExpositoryThemes =
-    [
-        "こん虫の体のつくり", "動物の赤ちゃんの育ち方", "植物のたねと芽", "雲と天気", "季節による自然の変化",
-        "はたらく自動車", "むかしの道具とくらし", "パンができるまで", "海の生き物のくらし", "鳥のくちばしの形",
-        "月の形の変化", "水のすがたの変化", "ダンゴムシのくらし", "身近なリサイクル", "日本の季節の行事"
-    ];
 
     private readonly int level;
     private readonly AzureOpenAiClient? client;
@@ -30,6 +20,8 @@ internal sealed class QuestionGenerator
     private readonly SemaphoreSlim concurrency = new(2);
     private readonly Queue<char> kanjiTargets = new();
     private readonly Dictionary<QuestionKind, Queue<string>> themes = [];
+    private readonly Lazy<ReadingThemes?> readingThemes = new(() =>
+        ReadingThemes.Load(Path.Combine(AppContext.BaseDirectory, ReadingThemes.FileName), LocalLog.Shared));
     private volatile bool disabled;
 
     public QuestionGenerator(
@@ -68,8 +60,13 @@ internal sealed class QuestionGenerator
                 json => JapaneseQuestionFactory.ParseKanji(json, level, target, type, unitRandom));
         }
 
+        if (readingThemes.Value is not { } catalog)
+        {
+            return Task.FromResult(MathQuestions.CreateUnit(level, plan.CountValue, unitRandom));
+        }
+
         return GenerateAsync(plan, unitRandom,
-            JapaneseQuestionFactory.CreateReadingRequest(level, plan.Kind, plan.SubQuestions, NextTheme(plan.Kind)),
+            JapaneseQuestionFactory.CreateReadingRequest(level, plan.Kind, plan.SubQuestions, NextTheme(plan.Kind, catalog)),
             json => JapaneseQuestionFactory.ParseReading(json, level, plan.Kind, plan.SubQuestions, unitRandom));
     }
 
@@ -154,11 +151,11 @@ internal sealed class QuestionGenerator
         return kanjiTargets.Dequeue();
     }
 
-    private string NextTheme(QuestionKind kind)
+    private string NextTheme(QuestionKind kind, ReadingThemes catalog)
     {
         if (!themes.TryGetValue(kind, out Queue<string>? queue) || queue.Count == 0)
         {
-            string[] list = (kind == QuestionKind.StoryReading ? StoryThemes : ExpositoryThemes).ToArray();
+            string[] list = (kind == QuestionKind.StoryReading ? catalog.Story : catalog.Expository).ToArray();
             random.Shuffle(list);
             queue = new Queue<string>(list);
             themes[kind] = queue;
