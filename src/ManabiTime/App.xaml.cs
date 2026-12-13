@@ -19,10 +19,19 @@ public partial class App : Application
     {
         base.OnStartup(e);
 
+        bool learnNow = e.Args.Contains("--learn-now", StringComparer.Ordinal);
         instanceMutex = new Mutex(true, MutexName, out bool isFirstInstance);
         activateEvent = new EventWaitHandle(false, EventResetMode.AutoReset, ActivateEventName);
         if (!isFirstInstance)
         {
+            if (learnNow)
+            {
+                MessageBox.Show("学びタイムはすでに起動しています。通知領域から終了してから、もう一度実行してください。",
+                    "学びタイム", MessageBoxButton.OK, MessageBoxImage.Information);
+                Shutdown(1);
+                return;
+            }
+
             activateEvent.Set();
             Shutdown();
             return;
@@ -44,8 +53,16 @@ public partial class App : Application
         }
 
         controller = new AppController(store, settings);
-        controller.StartTimer();
         _ = controller.CheckAiAsync(notify: true);
+        if (learnNow)
+        {
+            controller.StartLearning(exitOnCompletion: true);
+        }
+        else
+        {
+            controller.StartTimer();
+        }
+
         activateWait = ThreadPool.RegisterWaitForSingleObject(activateEvent,
             (_, _) => Dispatcher.BeginInvoke(() => controller?.ShowRunningNotice()),
             null, Timeout.Infinite, executeOnlyOnce: false);

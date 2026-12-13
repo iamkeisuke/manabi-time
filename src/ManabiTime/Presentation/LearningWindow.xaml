@@ -47,9 +47,9 @@
             <TextBlock x:Name="CompletionText" Margin="0,16,0,28"
                        FontSize="22" TextWrapping="Wrap"
                        HorizontalAlignment="Center" />
-            <Button x:Name="ReturnToGameButton" Padding="20,10"
+            <Button x:Name="CompletionButton" Padding="20,10"
                     HorizontalAlignment="Center"
-                    Click="ReturnToGameButton_Click" />
+                    Click="CompletionButton_Click" />
         </StackPanel>
     </Grid>
 </Window>

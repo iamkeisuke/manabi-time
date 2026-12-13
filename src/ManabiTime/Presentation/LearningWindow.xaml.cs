@@ -22,15 +22,17 @@ public partial class LearningWindow : Window
     private readonly DispatcherTimer returnTimer = new() { Interval = CompletionDisplayTime };
     private readonly LearningSession session;
     private readonly Func<Window, bool> verifyParent;
+    private readonly bool exitOnCompletion;
     private readonly List<ScreenCoverWindow> screenCovers = [];
     private bool allowClose;
     private int displayVersion;
     private LearningUnit? shownPassageUnit;
 
-    internal LearningWindow(LearningSession session, Func<Window, bool> verifyParent)
+    internal LearningWindow(LearningSession session, Func<Window, bool> verifyParent, bool exitOnCompletion)
     {
         this.session = session;
         this.verifyParent = verifyParent;
+        this.exitOnCompletion = exitOnCompletion;
         InitializeComponent();
         returnTimer.Tick += (_, _) => Finish(LearningOutcome.Completed);
         StateChanged += (_, _) => KeepVisible();
@@ -43,7 +45,7 @@ public partial class LearningWindow : Window
         Furigana.Apply(LearningTitleText, ChildMessages.LearningTitle);
         Furigana.Apply(CompleteTitleText, ChildMessages.CompleteTitle);
         Furigana.Apply(CancelLearningButton, ChildMessages.ParentCancelLearning);
-        Furigana.Apply(ReturnToGameButton, ChildMessages.ReturnToGame);
+        Furigana.Apply(CompletionButton, exitOnCompletion ? ChildMessages.ExitApp : ChildMessages.ReturnToGame);
         ShowCurrentQuestion();
     }
 
@@ -203,13 +205,13 @@ public partial class LearningWindow : Window
             case AnswerResult.Completed:
                 LearningPanel.Visibility = Visibility.Collapsed;
                 CompletePanel.Visibility = Visibility.Visible;
-                Furigana.Apply(CompletionText, ChildMessages.Completed(session.QuestionCount));
+                Furigana.Apply(CompletionText, ChildMessages.Completed(session.QuestionCount, exitOnCompletion));
                 returnTimer.Start();
                 break;
         }
     }
 
-    private void ReturnToGameButton_Click(object sender, RoutedEventArgs e) => Finish(LearningOutcome.Completed);
+    private void CompletionButton_Click(object sender, RoutedEventArgs e) => Finish(LearningOutcome.Completed);
 
     private void CancelLearningButton_Click(object sender, RoutedEventArgs e)
     {

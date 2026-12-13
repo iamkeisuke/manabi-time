@@ -9,7 +9,7 @@ using AiEndpointValidator = ManabiTime.Learning.Ai.AiEndpoint;
 namespace ManabiTime.Configuration;
 
 internal sealed record AppSettings(
-    int PlayMinutes,
+    [property: JsonRequired] int PlayMinutes,
     int Level,
     int QuestionCount,
     string PinSalt,
@@ -123,6 +123,12 @@ internal sealed class SettingsStore(string path)
         {
             AppSettings settings = JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(FilePath), JsonOptions)
                 ?? throw new InvalidDataException("Settings file is empty.");
+            // Migrate the former immediate-start setting without resetting other preferences.
+            if (settings.PlayMinutes == 0)
+            {
+                settings = settings with { PlayMinutes = AppSettings.MinPlayMinutes };
+            }
+
             return settings.Validated();
         }
         catch (Exception ex) when (ex is JsonException or FormatException or NotSupportedException)

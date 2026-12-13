@@ -112,7 +112,8 @@ for (int level = DifficultyLevel.Min; level <= DifficultyLevel.Max; level++)
 }
 
 foreach (string message in ChildMessages.All
-    .Concat([ChildMessages.Remaining(5), ChildMessages.Progress(1, 5), ChildMessages.Completed(5)]))
+    .Concat([ChildMessages.Remaining(5), ChildMessages.Progress(1, 5), ChildMessages.Completed(5),
+        ChildMessages.Completed(5, exitOnCompletion: true)]))
 {
     if (FuriganaParser.ContainsUnannotatedKanji(message))
     {
@@ -231,8 +232,21 @@ try
         throw new InvalidOperationException("AI settings should round-trip through the file.");
     }
 
+    var zeroMinutes = (System.Text.Json.Nodes.JsonObject)System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(store.FilePath))!;
+    zeroMinutes["PlayMinutes"] = 0;
+    File.WriteAllText(store.FilePath, zeroMinutes.ToJsonString());
+    if (store.Load() != (withAi with { PlayMinutes = 1 }))
+    {
+        throw new InvalidOperationException("Previously saved zero minutes must load as one minute without changing other settings.");
+    }
+
+    zeroMinutes.Remove("PlayMinutes");
+    store.Save(withAi);
     foreach (AppSettings invalid in new[]
     {
+        saved with { PlayMinutes = -1 },
+        saved with { PlayMinutes = 0 },
+        saved with { PlayMinutes = 1441 },
         saved with { Mix = new QuestionMix(0, 0, 0, 0) },
         saved with { Mix = new QuestionMix(11, 0, 0, 0) },
         saved with { ReadingQuestionsPerPassage = 6 },
@@ -255,7 +269,8 @@ try
     {
         "{",
         "null",
-        File.ReadAllText(store.FilePath).Replace("45", "0"),
+        zeroMinutes.ToJsonString(),
+        File.ReadAllText(store.FilePath).Replace("\"PlayMinutes\": 45", "\"PlayMinutes\": -1"),
         File.ReadAllText(store.FilePath).Replace("\"Level\": 3", "\"Level\": 7")
     })
     {
@@ -400,17 +415,27 @@ static string Json(object value) => System.Text.Json.JsonSerializer.Serialize(va
         throw new InvalidOperationException("Furigana must be kept only on unlearned kanji.");
     }
 
-    string passage = string.Concat(Enumerable.Repeat("ねこが にわで あそびました。", 8));
-    string ReadingJson(string evidence) => Json(new Dictionary<string, object>
+    if (JapaneseQuestionFactory.NormalizeFurigana("[はじめての[おつかい]]", 1) != "はじめてのおつかい"
+        || JapaneseQuestionFactory.NormalizeFurigana("[山|やま]に[のぼる]", 1) != "山にのぼる"
+        || JapaneseQuestionFactory.NormalizeFurigana("[おつかい|おつかい]", 1) != "おつかい")
     {
-        ["title"] = "ねこ",
-        ["passage"] = passage,
+        throw new InvalidOperationException("Redundant brackets around kana must be removed.");
+    }
+
+    string passage = string.Concat(Enumerable.Repeat("ねこが にわで あそびました。", 8));
+    string ReadingJson(string evidence, string? passageText = null, string title = "ねこ",
+        string prompt = "ねこは どこで あそびましたか。", string firstChoice = "にわ",
+        string[]? characterNames = null) => Json(new Dictionary<string, object>
+    {
+        ["character_names"] = characterNames ?? [],
+        ["title"] = title,
+        ["passage"] = passageText ?? passage,
         ["questions"] = new[]
         {
             new Dictionary<string, object>
             {
-                ["question"] = "ねこは どこで あそびましたか。",
-                ["choices"] = new[] { "にわ", "へや", "こうえん", "かわ" },
+                ["question"] = prompt,
+                ["choices"] = new[] { firstChoice, "へや", "こうえん", "かわ" },
                 ["answer_index"] = 0,
                 ["evidence"] = evidence
             }
@@ -433,6 +458,41 @@ static string Json(object value) => System.Text.Json.JsonSerializer.Serialize(va
         catch (QuestionValidationException)
         {
         }
+    }
+
+    const string evidence = "にわであそびました";
+    string namedPassage = $"[一|はじめ]は[木|き]のそばにえんぴつを[一|ひと]つおき、[陽菜|ひな]とあそびました。{passage}";
+    string namedStory = ReadingJson(
+        "一は木のそばにえんぴつを一つおき、陽菜とあそびました。",
+        namedPassage, "[一|はじめ]と[陽菜|ひな]", "[一|はじめ]はだれとあそびましたか。", "[陽菜|ひな]です",
+        characterNames: ["[一|はじめ]", "[陽菜|ひな]"]);
+    LearningUnit named = JapaneseQuestionFactory.ParseReading(namedStory, 1, QuestionKind.StoryReading, 1, new Random(1));
+    ChoiceQuestion namedQuestion = named.Questions.Single();
+    if (named.Title != "[一|はじめ]と[陽菜|ひな]"
+        || named.Passage != $"[一|はじめ]は木のそばにえんぴつを一つおき、[陽菜|ひな]とあそびました。{passage}"
+        || namedQuestion.Prompt != "[一|はじめ]はだれとあそびましたか。"
+        || namedQuestion.Choices[namedQuestion.AnswerIndex] != "[陽菜|ひな]です")
+    {
+        throw new InvalidOperationException("Story names must keep furigana in every displayed field, unlike ordinary learned words.");
+    }
+
+    try
+    {
+        string missingReading = ReadingJson(evidence, namedPassage.Replace("[一|はじめ]", "一"),
+            characterNames: ["[一|はじめ]", "[陽菜|ひな]"]);
+        JapaneseQuestionFactory.ParseReading(missingReading, 1, QuestionKind.StoryReading, 1, new Random(1));
+        throw new InvalidOperationException("A story must include the declared name with its furigana in the passage.");
+    }
+    catch (QuestionValidationException ex) when (ex.Message.Contains("character_names"))
+    {
+    }
+
+    string readableStory = $"女の子のはるは、ケーキをもってきました。女の子の一人が、にわでそれをみました。{passage}";
+    LearningUnit readable = JapaneseQuestionFactory.ParseReading(ReadingJson(evidence, readableStory),
+        1, QuestionKind.StoryReading, 1, new Random(1));
+    if (readable.Passage != readableStory)
+    {
+        throw new InvalidOperationException("Kana names, ordinary number compounds and long vowel marks must be preserved.");
     }
 }
 
@@ -494,6 +554,52 @@ static string Json(object value) => System.Text.Json.JsonSerializer.Serialize(va
         throw new InvalidOperationException("Invalid AI output must fall back to math questions.");
     }
 
+    // Output that fails validation is sent back once so the model can repair its own answer.
+    {
+        string passage = string.Concat(Enumerable.Repeat("ねこがにわであそびました。", 8));
+        string Reading(string passageText) => Json(new Dictionary<string, object>
+        {
+            ["character_names"] = Array.Empty<string>(),
+            ["title"] = "ねこ",
+            ["passage"] = passageText,
+            ["questions"] = new[]
+            {
+                new Dictionary<string, object>
+                {
+                    ["question"] = "ねこはどこであそびましたか。",
+                    ["choices"] = new[] { "にわ", "へや", "こうえん", "かわ" },
+                    ["answer_index"] = 0,
+                    ["evidence"] = "にわであそびました"
+                }
+            }
+        });
+        string Chat(string content) => Json(new Dictionary<string, object>
+        {
+            ["choices"] = new[]
+            {
+                new Dictionary<string, object>
+                {
+                    ["finish_reason"] = "stop",
+                    ["message"] = new Dictionary<string, object> { ["content"] = content }
+                }
+            }
+        });
+
+        var repairHandler = new FakeHandler(HttpStatusCode.OK,
+            Chat(Reading("議だ。" + passage)), // 議 is unlearned at level 1 and has no furigana.
+            Chat(Reading(passage)));
+        var repairClient = new AzureOpenAiClient(new HttpClient(repairHandler), new AiConnection("https://example.openai.azure.com", "dep", "k"));
+        var repairGenerator = new QuestionGenerator(1, repairClient, new Random(1), CancellationToken.None);
+        LearningUnit repaired = await repairGenerator.CreateAsync(new PlannedUnit(QuestionKind.StoryReading, 1, 1));
+        if (repaired.Kind != QuestionKind.StoryReading
+            || repaired.Questions.Count != 1
+            || repairHandler.RequestCount != 2
+            || repairHandler.LastBody?.Contains("Unlearned kanji") != true)
+        {
+            throw new InvalidOperationException("Invalid output must be repaired by a follow-up request.");
+        }
+    }
+
     // An invalid key disables AI for the rest of the session.
     AiException? reported = null;
     var unauthorized = new AzureOpenAiClient(new HttpClient(new FakeHandler(HttpStatusCode.Unauthorized, "")), new AiConnection("https://example.openai.azure.com", "dep", "k"));
@@ -524,15 +630,18 @@ if (OperatingSystem.IsWindows())
 
 Console.WriteLine("Timer and learning checks passed.");
 
-internal sealed class FakeHandler(HttpStatusCode status, string body) : HttpMessageHandler
+internal sealed class FakeHandler(HttpStatusCode status, params string[] bodies) : HttpMessageHandler
 {
     public HttpRequestMessage? LastRequest { get; private set; }
     public string? LastBody { get; private set; }
+    public int RequestCount { get; private set; }
 
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
     {
         LastRequest = request;
         LastBody = request.Content is null ? null : await request.Content.ReadAsStringAsync(cancellationToken);
+        string body = bodies[Math.Min(RequestCount, bodies.Length - 1)];
+        RequestCount++;
         return new HttpResponseMessage(status) { Content = new StringContent(body) };
     }
 }

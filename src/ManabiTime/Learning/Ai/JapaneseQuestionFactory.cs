@@ -20,8 +20,7 @@ internal sealed record AiQuestionRequest(string SystemPrompt, string UserPrompt,
 internal sealed class QuestionValidationException(string message) : Exception(message);
 
 // Builds prompts for Azure OpenAI and turns its JSON answers into questions the child can see.
-// The model annotates every kanji word with furigana; the app then removes furigana from kanji the child
-// has already learned and rejects text that shows unlearned kanji without furigana.
+// The app keeps furigana on unlearned kanji and on character names in stories.
 internal static partial class JapaneseQuestionFactory
 {
     public const int ChoiceCount = 4;
@@ -35,8 +34,9 @@ internal static partial class JapaneseQuestionFactory
         表記のルール（かならず守ること）:
         - 漢字をふくむ語には、すべて [漢字|よみ] の形でひらがなのふりがなをつける。例: [学校|がっこう]へ[行|い]く。
         - ふりがなは語ごとにつけ、送りがなはかっこの外に書く。例: [食|た]べる、[楽|たの]しい。
+        - このルールは本文だけでなく、題名・設問・選択肢のすべてに当てはめる。[言|い]う、[気持|きも]ち、[見|み]るのような、よく使う言葉にもかならずふりがなをつける。ただし「ふりがなをつけない」と指示された場所にはつけない。
         - 半角の [ ] | と《 》は、このルールと指示された使い方以外では使わない。
-        - 使ってよい漢字は「使える漢字」の一覧にあるものだけ。それ以外の言葉はひらがなかカタカナで書く。
+        - 別の指定がない限り、使ってよい漢字は「使える漢字」の一覧にあるものだけ。それ以外の言葉はひらがなかカタカナで書く。
         - 数字は算用数字（1, 2, 3）で書く。
         """;
 
@@ -87,12 +87,30 @@ internal static partial class JapaneseQuestionFactory
         string genre = kind == QuestionKind.StoryReading
             ? """
               オリジナルの短い物語を書いてください。登場人物の気持ちや行動、場面のようすが読み取れるようにします。
+              - 登場人物に名前をつけるなら、基本は「はる」「ゆい」のような自然なひらがなの名前にする。習った漢字を無理に当てたり、数字や記号を名前の代わりに使ったりしない。
+              - 人物名には「使える漢字」にない漢字も使ってよい。漢字の名前には、習った漢字でも名前全体にふりがなをつける（例: [陽菜|ひな]）。ひらがなの名前はそのまま書く。
+              - character_names に、本文に登場する漢字の人物名を、ふりがな付きで1回ずつ書く。漢字の名前がなければ空の配列にする。題名・本文・設問・選択肢では、同じ名前をふりがなも含めて同じ形で書く。選択肢にだけ出てくる人物名はひらがなにする。
               設問は「だれが」「どうしたか」「なぜそうしたか」「どんな気持ちか」「できごとの順番」などから選びます。
               """
             : """
               オリジナルの短い説明文を書いてください。1つのことがらについて、理由や順序、具体的な例を使ってわかりやすく説明します。
               設問は「何について説明しているか」「理由」「順序」「例として挙げられていること」などから選びます。
               """;
+
+        (string Name, JsonNode Schema)[] properties =
+        [
+            ("title", StringSchema()),
+            ("passage", StringSchema()),
+            ("questions", ArraySchema(ObjectSchema(
+                ("question", StringSchema()),
+                ("choices", ArraySchema(StringSchema())),
+                ("answer_index", IntegerSchema()),
+                ("evidence", StringSchema()))))
+        ];
+        if (kind == QuestionKind.StoryReading)
+        {
+            properties = [.. properties, ("character_names", ArraySchema(StringSchema()))];
+        }
 
         return new AiQuestionRequest(
             CommonRules,
@@ -109,15 +127,26 @@ internal static partial class JapaneseQuestionFactory
             - 各設問の evidence には、答えの根拠になる本文の一部を、ふりがなの [ ] | を外してそのまま書き写す。
             """,
             "reading_passage",
-            ObjectSchema(
-                ("title", StringSchema()),
-                ("passage", StringSchema()),
-                ("questions", ArraySchema(ObjectSchema(
-                    ("question", StringSchema()),
-                    ("choices", ArraySchema(StringSchema())),
-                    ("answer_index", IntegerSchema()),
-                    ("evidence", StringSchema()))))));
+            ObjectSchema(properties));
     }
+
+    // Models often miss furigana on a few words; pointing at the problem and asking for a fix
+    // succeeds far more often than regenerating from scratch with the same prompt.
+    public static AiQuestionRequest CreateRepairRequest(AiQuestionRequest request, string invalidJson, string problem) =>
+        request with
+        {
+            UserPrompt = $"""
+                {request.UserPrompt}
+
+                あなたの前回の回答は、次の問題があって使えませんでした。
+                問題点: {problem}
+
+                前回の回答:
+                {invalidJson}
+
+                前回の回答をもとに、表記のルールを守って問題点を直した、完全なJSONをもう一度出力してください。
+                """
+        };
 
     public static LearningUnit ParseKanji(string json, int level, char target, KanjiQuestionType type, Random random)
     {
@@ -131,7 +160,7 @@ internal static partial class JapaneseQuestionFactory
             throw new QuestionValidationException("The sentence must contain exactly one 《》 focus.");
         }
 
-        string focusText = FuriganaParser.ToPlainText(focus.Groups[1].Value);
+        string focusText = SafePlainText(focus.Groups[1].Value);
         string correct = choices[response.AnswerIndex];
         if (type == KanjiQuestionType.Reading)
         {
@@ -170,8 +199,12 @@ internal static partial class JapaneseQuestionFactory
     public static LearningUnit ParseReading(string json, int level, QuestionKind kind, int questionCount, Random random)
     {
         ReadingResponse response = Deserialize<ReadingResponse>(json);
-        string passage = NormalizeFurigana(Require(response.Passage, "passage").Trim(), level);
-        string title = NormalizeFurigana(Require(response.Title, "title").Trim(), level);
+        IReadOnlyList<FuriganaSegment> passageSegments = ParseFurigana(Require(response.Passage, "passage").Trim());
+        HashSet<FuriganaSegment>? characterNames = kind == QuestionKind.StoryReading
+            ? ReadCharacterNames(response.CharacterNames, passageSegments)
+            : null;
+        string passage = NormalizeFurigana(passageSegments, level, characterNames);
+        string title = NormalizeReadingText(Require(response.Title, "title").Trim());
         string plainPassage = FuriganaParser.ToPlainText(passage);
 
         (int min, int max) = PassageLength(level);
@@ -190,35 +223,56 @@ internal static partial class JapaneseQuestionFactory
         var parsed = new List<ChoiceQuestion>();
         foreach (ReadingQuestionResponse question in questions)
         {
-            string evidence = WithoutSpaces(FuriganaParser.ToPlainText(Require(question.Evidence, "evidence")));
+            string evidence = WithoutSpaces(SafePlainText(Require(question.Evidence, "evidence")));
             if (evidence.Length == 0 || !searchablePassage.Contains(evidence, StringComparison.Ordinal))
             {
                 throw new QuestionValidationException("Each question must quote its evidence from the passage.");
             }
 
             IReadOnlyList<string> choices = ValidateChoices(question.Choices, question.AnswerIndex)
-                .Select(choice => NormalizeFurigana(choice, level))
+                .Select(NormalizeReadingText)
                 .ToList();
-            string prompt = NormalizeFurigana(Require(question.Question, "question"), level);
+            string prompt = NormalizeReadingText(Require(question.Question, "question"));
             parsed.Add(Shuffle(new ChoiceQuestion(null, prompt, choices, question.AnswerIndex), random));
         }
 
         return new LearningUnit(kind, title, passage, parsed);
+
+        string NormalizeReadingText(string text) =>
+            NormalizeFurigana(ParseFurigana(text), level, characterNames);
     }
 
-    // Keeps furigana only where the word has a kanji the child has not learned yet.
-    public static string NormalizeFurigana(string markup, int level)
+    private static HashSet<FuriganaSegment> ReadCharacterNames(
+        List<string?>? names, IReadOnlyList<FuriganaSegment> passage)
     {
-        IReadOnlyList<FuriganaSegment> segments;
-        try
+        if (names is null)
         {
-            segments = FuriganaParser.Parse(markup);
-        }
-        catch (FormatException ex)
-        {
-            throw new QuestionValidationException(ex.Message);
+            throw new QuestionValidationException("character_names に漢字の人物名をふりがな付きで書いてください。なければ空の配列にしてください。");
         }
 
+        var result = new HashSet<FuriganaSegment>();
+        foreach (string? name in names)
+        {
+            IReadOnlyList<FuriganaSegment> segments = ParseFurigana(Require(name, "character_names").Trim());
+            if (segments.Count != 1 || segments[0] is not { Reading: { } reading } segment
+                || !segment.Text.Any(KanjiCurriculum.IsKanji) || !IsKana(reading) || !passage.Contains(segment))
+            {
+                throw new QuestionValidationException(
+                    $"character_names の「{name}」は名前全体を [名前|よみ] の形で書き、本文にも同じ形で書いてください。");
+            }
+
+            result.Add(segment);
+        }
+
+        return result;
+    }
+
+    public static string NormalizeFurigana(string markup, int level) =>
+        NormalizeFurigana(ParseFurigana(markup), level, null);
+
+    private static string NormalizeFurigana(
+        IReadOnlyList<FuriganaSegment> segments, int level, IReadOnlySet<FuriganaSegment>? characterNames)
+    {
         var builder = new StringBuilder();
         foreach (FuriganaSegment segment in segments)
         {
@@ -232,7 +286,7 @@ internal static partial class JapaneseQuestionFactory
 
                 builder.Append(segment.Text);
             }
-            else if (hasUnlearned)
+            else if (hasUnlearned || characterNames?.Contains(segment) == true)
             {
                 if (!segment.Reading.All(IsKana))
                 {
@@ -306,16 +360,35 @@ internal static partial class JapaneseQuestionFactory
     private static string Require(string? value, string name) =>
         string.IsNullOrWhiteSpace(value) ? throw new QuestionValidationException($"{name} is missing.") : value;
 
-    private static string SafePlainText(string markup)
+    private static string SafePlainText(string markup) =>
+        string.Concat(ParseFurigana(markup).Select(segment => segment.Text));
+
+    private static IReadOnlyList<FuriganaSegment> ParseFurigana(string markup)
     {
         try
         {
-            return FuriganaParser.ToPlainText(markup);
+            return FuriganaParser.Parse(CleanMarkup(markup));
         }
         catch (FormatException ex)
         {
             throw new QuestionValidationException(ex.Message);
         }
+    }
+
+    // Models sometimes wrap kana-only words in brackets (e.g. [つないで] or [おつかい|おつかい]);
+    // those brackets carry no furigana and are removed, innermost first, before parsing.
+    private static string CleanMarkup(string markup)
+    {
+        string previous;
+        do
+        {
+            previous = markup;
+            markup = RedundantBracketPattern().Replace(markup, match =>
+                match.Groups[1].Value.Any(KanjiCurriculum.IsKanji) ? match.Value : match.Groups[1].Value);
+        }
+        while (markup != previous);
+
+        return markup;
     }
 
     private static string WithoutSpaces(string text) =>
@@ -351,6 +424,9 @@ internal static partial class JapaneseQuestionFactory
     [GeneratedRegex("《([^《》]+)》")]
     private static partial Regex FocusPattern();
 
+    [GeneratedRegex(@"\[([^\[\]|]*)(?:\|[^\[\]|]*)?\]")]
+    private static partial Regex RedundantBracketPattern();
+
     private sealed record KanjiResponse(
         [property: JsonPropertyName("sentence")] string? Sentence,
         [property: JsonPropertyName("choices")] List<string>? Choices,
@@ -359,7 +435,8 @@ internal static partial class JapaneseQuestionFactory
     private sealed record ReadingResponse(
         [property: JsonPropertyName("title")] string? Title,
         [property: JsonPropertyName("passage")] string? Passage,
-        [property: JsonPropertyName("questions")] List<ReadingQuestionResponse>? Questions);
+        [property: JsonPropertyName("questions")] List<ReadingQuestionResponse>? Questions,
+        [property: JsonPropertyName("character_names")] List<string?>? CharacterNames);
 
     private sealed record ReadingQuestionResponse(
         [property: JsonPropertyName("question")] string? Question,

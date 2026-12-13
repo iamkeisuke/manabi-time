@@ -64,6 +64,7 @@ internal sealed record AiStatus(AiAvailability Availability, string Message)
 internal sealed class QuestionGenerator
 {
     private const int MaxAttempts = 2;
+    private const int MaxRepairs = 2;
 
     private static readonly string[] StoryThemes =
     [
@@ -142,25 +143,40 @@ internal sealed class QuestionGenerator
             {
                 for (int attempt = 0; attempt < MaxAttempts && AiEnabled; attempt++)
                 {
-                    try
+                    // One fresh generation, then a few chances for the model to repair its latest answer.
+                    AiQuestionRequest current = request;
+                    for (int round = 0; round <= MaxRepairs && AiEnabled; round++)
                     {
-                        LearningUnit unit = parse(await client!.GetJsonAsync(request, cancellationToken).ConfigureAwait(false));
-                        onSuccess?.Invoke();
-                        return unit;
-                    }
-                    catch (QuestionValidationException)
-                    {
-                    }
-                    catch (Exception ex) when (ex is not AiException and not OperationCanceledException)
-                    {
-                        // An unexpected response shape must not stop the child; it is treated like an invalid question.
-                    }
-                    catch (AiException ex)
-                    {
-                        lastFailure = ex;
-                        if (ex.IsConfigurationProblem)
+                        string json;
+                        try
                         {
-                            disabled = true;
+                            json = await client!.GetJsonAsync(current, cancellationToken).ConfigureAwait(false);
+                        }
+                        catch (AiException ex)
+                        {
+                            lastFailure = ex;
+                            if (ex.IsConfigurationProblem)
+                            {
+                                disabled = true;
+                            }
+
+                            break;
+                        }
+
+                        try
+                        {
+                            LearningUnit unit = parse(json);
+                            onSuccess?.Invoke();
+                            return unit;
+                        }
+                        catch (QuestionValidationException ex)
+                        {
+                            current = JapaneseQuestionFactory.CreateRepairRequest(request, json, ex.Message);
+                        }
+                        catch (Exception ex) when (ex is not OperationCanceledException)
+                        {
+                            // An unexpected response shape must not stop the child; regenerate from scratch.
+                            break;
                         }
                     }
                 }

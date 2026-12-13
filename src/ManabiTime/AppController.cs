@@ -191,8 +191,7 @@ internal sealed class AppController : IDisposable
         TimerProgress progress = TimerProgress.Calculate(TimeSpan.FromMinutes(settings.PlayMinutes), stopwatch.Elapsed);
         if (progress.IsFinished)
         {
-            StopTimer();
-            ShowLearning();
+            StartLearning();
             return;
         }
 
@@ -210,18 +209,25 @@ internal sealed class AppController : IDisposable
         UpdateStatus();
     }
 
-    private void ShowLearning()
+    public void StartLearning(bool exitOnCompletion = false)
     {
+        StopTimer();
         PrepareLearning();
         PreparedLearning learning = prepared!;
         prepared = null;
-        learningWindow = new LearningWindow(learning.Session, owner => ConfirmParent("学習の中止", owner));
+        learningWindow = new LearningWindow(learning.Session, owner => ConfirmParent("学習の中止", owner), exitOnCompletion);
         learningWindow.Finished += outcome =>
         {
             learning.Cancellation.Cancel();
             learningWindow = null;
             if (outcome == LearningOutcome.Completed)
             {
+                if (exitOnCompletion)
+                {
+                    Application.Current.Shutdown();
+                    return;
+                }
+
                 StartTimer();
             }
 

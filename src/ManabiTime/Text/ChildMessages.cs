@@ -9,6 +9,7 @@ internal static class ChildMessages
     public const string Incorrect = "おしい！もう[一度|いちど][考|かんが]えてみよう。[問題|もんだい]が1[問|もん]ふえたよ。";
     public const string CompleteTitle = "やったね！";
     public const string ReturnToGame = "ゲームにもどる";
+    public const string ExitApp = "アプリを[終了|しゅうりょう]する";
     public const string ParentCancelLearning = "[保護者|ほごしゃ]：[学習|がくしゅう]を[中止|ちゅうし]する";
     public const string OtherScreen = "[学|まな]びのじかんだよ。[問題|もんだい]はとなりの[画面|がめん]にあるよ。";
     public const string CannotCloseLearning = "[問題|もんだい]をぜんぶ[解|と]くまで[閉|と]じられないよ。";
@@ -18,7 +19,7 @@ internal static class ChildMessages
 
     public static IReadOnlyList<string> All { get; } =
     [
-        Warning, LearningTitle, Correct, Incorrect, CompleteTitle, ReturnToGame,
+        Warning, LearningTitle, Correct, Incorrect, CompleteTitle, ReturnToGame, ExitApp,
         ParentCancelLearning, OtherScreen, CannotCloseLearning, Preparing,
         KanjiReadingInstruction, KanjiWritingInstruction
     ];
@@ -27,8 +28,9 @@ internal static class ChildMessages
 
     public static string Progress(int current, int total) => $"{current} / {total} [問|もん]";
 
-    public static string Completed(int questionCount) =>
-        $"{questionCount}[問|もん]ぜんぶできたよ。よくがんばったね！まもなくゲームにもどるよ。";
+    public static string Completed(int questionCount, bool exitOnCompletion = false) =>
+        $"{questionCount}[問|もん]ぜんぶできたよ。よくがんばったね！"
+        + (exitOnCompletion ? "まもなくアプリを[終了|しゅうりょう]するよ。" : "まもなくゲームにもどるよ。");
 
     // 1, 3, 4, 6, 8 and multiples of 10 read "ぷん" (いっぷん, さんぷん, じゅっぷん ...).
     public static string MinuteReading(int minutes) =>
