@@ -2,8 +2,9 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Threading;
+using ManabiTime.Text;
 
-namespace ManabiTime;
+namespace ManabiTime.Presentation;
 
 // Small topmost notice that never takes focus, so an ongoing game keeps receiving input.
 internal sealed class WarningWindow : Window

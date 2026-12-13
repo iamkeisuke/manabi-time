@@ -1,6 +1,13 @@
-﻿using System.Diagnostics;
+﻿using System.ComponentModel;
+using System.Diagnostics;
 using System.Windows;
 using System.Windows.Threading;
+using ManabiTime.Configuration;
+using ManabiTime.Learning;
+using ManabiTime.Learning.Ai;
+using ManabiTime.Platform.Windows;
+using ManabiTime.Presentation;
+using ManabiTime.Timing;
 using Forms = System.Windows.Forms;
 
 namespace ManabiTime;
@@ -11,6 +18,7 @@ internal sealed class AppController : IDisposable
     private readonly SettingsStore store;
     private readonly Forms.NotifyIcon trayIcon;
     private readonly Forms.ToolStripMenuItem statusItem = new() { Enabled = false };
+    private readonly Forms.ToolStripMenuItem aiStatusItem = new() { Enabled = false };
     private readonly Forms.ToolStripMenuItem settingsItem = new("設定を変更...");
     private readonly Forms.ToolStripMenuItem startItem = new("タイマーを開始");
     private readonly Forms.ToolStripMenuItem stopItem = new("タイマーを止める...");
@@ -22,6 +30,9 @@ internal sealed class AppController : IDisposable
     private WarningWindow? warningWindow;
     private bool warningShown;
     private bool dialogOpen;
+    private AiStatus aiStatus = AiStatus.Checking;
+    private int aiCheckVersion;
+    private PreparedLearning? prepared;
 
     public AppController(SettingsStore store, AppSettings settings)
     {
@@ -34,7 +45,7 @@ internal sealed class AppController : IDisposable
         exitItem.Click += (_, _) => RunMenuAction(ExitWithPin);
 
         var menu = new Forms.ContextMenuStrip();
-        menu.Items.AddRange([statusItem, new Forms.ToolStripSeparator(), settingsItem, startItem, stopItem,
+        menu.Items.AddRange([statusItem, aiStatusItem, new Forms.ToolStripSeparator(), settingsItem, startItem, stopItem,
             new Forms.ToolStripSeparator(), exitItem]);
         menu.Opening += (_, _) => UpdateStatus();
 
@@ -58,6 +69,7 @@ internal sealed class AppController : IDisposable
         }
 
         CloseWarning();
+        DiscardPreparedLearning();
         warningShown = false;
         stopwatch.Restart();
         tickTimer.Start();
@@ -67,9 +79,29 @@ internal sealed class AppController : IDisposable
     public void ShowRunningNotice() =>
         trayIcon.ShowBalloonTip(3000, "学びタイム", "学びタイムは動いています。右クリックで設定を変更できます。", Forms.ToolTipIcon.Info);
 
+    // Checks whether AI questions can be used. Problems are shown as a tray notification and in the menu,
+    // never as a dialog, so a child playing a game is not interrupted.
+    public async Task CheckAiAsync(bool notify)
+    {
+        int version = ++aiCheckVersion;
+        AiConnection? connection = LoadAiConnection(notify);
+        if (connection is null)
+        {
+            return;
+        }
+
+        SetAiStatus(AiStatus.Checking, notify: false);
+        AiStatus result = await AiStatus.CheckAsync(connection, AiHttp.Client, CancellationToken.None);
+        if (version == aiCheckVersion)
+        {
+            SetAiStatus(result, notify);
+        }
+    }
+
     public void Dispose()
     {
         tickTimer.Stop();
+        DiscardPreparedLearning();
         CloseWarning();
         learningWindow?.ForceClose();
         learningWindow = null;
@@ -115,12 +147,13 @@ internal sealed class AppController : IDisposable
 
         bool wasRunning = IsRunning;
         stopwatch.Stop();
-        var window = new SettingsWindow(settings);
+        var window = new SettingsWindow(settings, aiStatus);
         if (window.ShowDialog() == true && window.Result is { } updated)
         {
             store.Save(updated);
             settings = updated;
             StartTimer();
+            _ = CheckAiAsync(notify: true);
         }
         else if (wasRunning)
         {
@@ -133,6 +166,7 @@ internal sealed class AppController : IDisposable
         if (IsRunning && ConfirmParent("タイマーの停止"))
         {
             StopTimer();
+            DiscardPreparedLearning();
         }
     }
 
@@ -168,6 +202,9 @@ internal sealed class AppController : IDisposable
             warningWindow = new WarningWindow(progress.RemainingMinutes);
             warningWindow.Closed += (_, _) => warningWindow = null;
             warningWindow.Show();
+
+            // Generating Japanese questions takes a while, so start during the last few minutes of play.
+            PrepareLearning();
         }
 
         UpdateStatus();
@@ -175,10 +212,13 @@ internal sealed class AppController : IDisposable
 
     private void ShowLearning()
     {
-        var session = LearningSession.Create(settings.Level, settings.QuestionCount);
-        learningWindow = new LearningWindow(session, owner => ConfirmParent("学習の中止", owner));
+        PrepareLearning();
+        PreparedLearning learning = prepared!;
+        prepared = null;
+        learningWindow = new LearningWindow(learning.Session, owner => ConfirmParent("学習の中止", owner));
         learningWindow.Finished += outcome =>
         {
+            learning.Cancellation.Cancel();
             learningWindow = null;
             if (outcome == LearningOutcome.Completed)
             {
@@ -189,6 +229,82 @@ internal sealed class AppController : IDisposable
         };
         learningWindow.Show();
         UpdateStatus();
+    }
+
+    private void PrepareLearning()
+    {
+        if (prepared is not null)
+        {
+            return;
+        }
+
+        AiConnection? connection = settings.Mix.UsesAi && aiStatus.CanUse ? LoadAiConnection(notify: true) : null;
+        var cancellation = new CancellationTokenSource();
+        var generator = new QuestionGenerator(
+            settings.Level,
+            connection is null ? null : new AzureOpenAiClient(AiHttp.Client, connection),
+            new Random(),
+            cancellation.Token,
+            onFailure: ex => Application.Current.Dispatcher.BeginInvoke(() =>
+                SetAiStatus(AiStatus.FromFailure(ex), notify: ex.IsConfigurationProblem)),
+            onSuccess: () => Application.Current.Dispatcher.BeginInvoke(() =>
+            {
+                if (aiStatus.Availability != AiAvailability.Available)
+                {
+                    SetAiStatus(AiStatus.Available, notify: false);
+                }
+            }));
+        IReadOnlyList<PlannedUnit> plan = QuestionPlanner.Plan(
+            settings.Mix, settings.QuestionCount, generator.AiEnabled,
+            settings.ReadingCount, settings.ReadingQuestionsPerPassage, Random.Shared);
+        var session = new LearningSession(plan, generator.CreateAsync, settings.ReadingCount, settings.ReadingQuestionsPerPassage);
+        prepared = new PreparedLearning(session, cancellation);
+    }
+
+    private void DiscardPreparedLearning()
+    {
+        // Not disposed: generation tasks may still observe the token after cancellation.
+        prepared?.Cancellation.Cancel();
+        prepared = null;
+    }
+
+    // Returns null (and updates the status) when the endpoint or the API key is not available.
+    private AiConnection? LoadAiConnection(bool notify)
+    {
+        string? key;
+        try
+        {
+            key = settings.HasAiEndpoint ? CredentialStore.Read(CredentialStore.AiKeyTarget) : null;
+        }
+        catch (Win32Exception ex)
+        {
+            SetAiStatus(new AiStatus(AiAvailability.Invalid, $"資格情報マネージャーを読み取れませんでした（{ex.Message}）。"), notify);
+            return null;
+        }
+
+        AiConnection? connection = settings.CreateAiConnection(key);
+        if (connection is null)
+        {
+            SetAiStatus(AiStatus.NotConfigured, notify);
+        }
+
+        return connection;
+    }
+
+    private void SetAiStatus(AiStatus status, bool notify)
+    {
+        bool changed = status != aiStatus;
+        aiStatus = status;
+        UpdateStatus();
+
+        // Not configuring AI is fine as long as no AI questions are selected.
+        bool relevant = status.Availability == AiAvailability.Invalid || settings.Mix.UsesAi;
+        if (notify && changed && !status.CanUse && relevant)
+        {
+            trayIcon.ShowBalloonTip(10000, "学びタイム：AIの問題を使えません",
+                $"{status.Message} 漢字・読解の問題は使えないため、算数の問題を出します。保護者の方は設定画面で確認してください。",
+                Forms.ToolTipIcon.Warning);
+        }
     }
 
     private void CloseWarning()
@@ -215,9 +331,20 @@ internal sealed class AppController : IDisposable
         }
 
         statusItem.Text = $"学びタイム：{status}";
+        aiStatusItem.Text = "AIの問題（漢字・読解）：" + aiStatus.Availability switch
+        {
+            AiAvailability.Available => "利用できます",
+            AiAvailability.Checking => "確認中",
+            AiAvailability.Unverified => "未確認（つながれば使います）",
+            AiAvailability.Invalid => "利用できません",
+            _ => "未設定"
+        };
+        aiStatusItem.ToolTipText = aiStatus.Message;
         trayIcon.Text = statusItem.Text;
         settingsItem.Enabled = learningWindow is null;
         startItem.Enabled = learningWindow is null && !IsRunning;
         stopItem.Enabled = IsRunning;
     }
 }
+
+internal sealed record PreparedLearning(LearningSession Session, CancellationTokenSource Cancellation);

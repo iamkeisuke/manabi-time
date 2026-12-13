@@ -1,4 +1,4 @@
-namespace ManabiTime;
+namespace ManabiTime.Text;
 
 // Child-facing text in furigana markup. Every kanji here must carry a reading.
 internal static class ChildMessages
@@ -12,11 +12,15 @@ internal static class ChildMessages
     public const string ParentCancelLearning = "[保護者|ほごしゃ]：[学習|がくしゅう]を[中止|ちゅうし]する";
     public const string OtherScreen = "[学|まな]びのじかんだよ。[問題|もんだい]はとなりの[画面|がめん]にあるよ。";
     public const string CannotCloseLearning = "[問題|もんだい]をぜんぶ[解|と]くまで[閉|と]じられないよ。";
+    public const string Preparing = "[問題|もんだい]をじゅんびしているよ。すこしまってね。";
+    public const string KanjiReadingInstruction = "せんを[引|ひ]いた[漢字|かんじ]の[読|よ]みかたをえらぼう。";
+    public const string KanjiWritingInstruction = "せんを[引|ひ]いたことばを[漢字|かんじ]で[書|か]くと、どれかな？";
 
     public static IReadOnlyList<string> All { get; } =
     [
         Warning, LearningTitle, Correct, Incorrect, CompleteTitle, ReturnToGame,
-        ParentCancelLearning, OtherScreen, CannotCloseLearning
+        ParentCancelLearning, OtherScreen, CannotCloseLearning, Preparing,
+        KanjiReadingInstruction, KanjiWritingInstruction
     ];
 
     public static string Remaining(int minutes) => $"のこり {minutes}[分|{MinuteReading(minutes)}]";

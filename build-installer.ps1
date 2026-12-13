@@ -2,7 +2,7 @@
 $ErrorActionPreference = 'Stop'
 
 $root = $PSScriptRoot
-$project = Join-Path $root 'ManabiTime\ManabiTime.csproj'
+$project = Join-Path $root 'src\ManabiTime\ManabiTime.csproj'
 $publishDir = Join-Path $root 'artifacts\publish'
 $version = ([xml](Get-Content $project)).Project.PropertyGroup.Version | Where-Object { $_ } | Select-Object -First 1
 if (-not $version) {

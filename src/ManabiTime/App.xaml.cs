@@ -1,5 +1,7 @@
 ﻿using System.IO;
 using System.Windows;
+using ManabiTime.Configuration;
+using ManabiTime.Presentation;
 
 namespace ManabiTime;
 
@@ -43,6 +45,7 @@ public partial class App : Application
 
         controller = new AppController(store, settings);
         controller.StartTimer();
+        _ = controller.CheckAiAsync(notify: true);
         activateWait = ThreadPool.RegisterWaitForSingleObject(activateEvent,
             (_, _) => Dispatcher.BeginInvoke(() => controller?.ShowRunningNotice()),
             null, Timeout.Infinite, executeOnlyOnce: false);

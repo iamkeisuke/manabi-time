@@ -21,13 +21,13 @@ jobs:
       - name: Check tag matches project version
         shell: pwsh
         run: |
-          $version = ([xml](Get-Content ManabiTime\ManabiTime.csproj)).Project.PropertyGroup.Version | Where-Object { $_ } | Select-Object -First 1
+          $version = ([xml](Get-Content src\ManabiTime\ManabiTime.csproj)).Project.PropertyGroup.Version | Where-Object { $_ } | Select-Object -First 1
           if ("v$version" -ne $env:GITHUB_REF_NAME) {
             throw "Tag $env:GITHUB_REF_NAME does not match project version $version."
           }
 
       - name: Run tests
-        run: dotnet run --project ManabiTime.Tests
+        run: dotnet run --project .\test\ManabiTime.Tests
 
       - name: Install Inno Setup
         shell: pwsh

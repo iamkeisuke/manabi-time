@@ -3,8 +3,10 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Interop;
 using System.Windows.Media;
+using ManabiTime.Platform.Windows;
+using ManabiTime.Text;
 
-namespace ManabiTime;
+namespace ManabiTime.Presentation;
 
 // Covers a monitor that does not show the learning screen, so other apps there cannot be used.
 internal sealed class ScreenCoverWindow : Window

@@ -1,4 +1,4 @@
-namespace ManabiTime;
+namespace ManabiTime.Text;
 
 internal readonly record struct FuriganaSegment(string Text, string? Reading);
 

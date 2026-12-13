@@ -1,4 +1,4 @@
-namespace ManabiTime;
+namespace ManabiTime.Timing;
 
 internal readonly record struct TimerProgress(int RemainingMinutes, bool IsWarning, bool IsFinished)
 {

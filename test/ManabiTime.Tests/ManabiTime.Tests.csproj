@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="..\..\src\ManabiTime\Configuration\AppSettings.cs" Link="Configuration\AppSettings.cs" />
+    <Compile Include="..\..\src\ManabiTime\Learning\LearningSession.cs" Link="Learning\LearningSession.cs" />
+    <Compile Include="..\..\src\ManabiTime\Learning\QuestionMix.cs" Link="Learning\QuestionMix.cs" />
+    <Compile Include="..\..\src\ManabiTime\Learning\Ai\AiQuestions.cs" Link="Learning\Ai\AiQuestions.cs" />
+    <Compile Include="..\..\src\ManabiTime\Learning\Ai\AzureOpenAiClient.cs" Link="Learning\Ai\AzureOpenAiClient.cs" />
+    <Compile Include="..\..\src\ManabiTime\Learning\Ai\JapaneseQuestionFactory.cs" Link="Learning\Ai\JapaneseQuestionFactory.cs" />
+    <Compile Include="..\..\src\ManabiTime\Learning\Ai\KanjiCurriculum.cs" Link="Learning\Ai\KanjiCurriculum.cs" />
+    <Compile Include="..\..\src\ManabiTime\Platform\Windows\CredentialStore.cs" Link="Platform\Windows\CredentialStore.cs" />
+    <Compile Include="..\..\src\ManabiTime\Text\ChildMessages.cs" Link="Text\ChildMessages.cs" />
+    <Compile Include="..\..\src\ManabiTime\Text\FuriganaParser.cs" Link="Text\FuriganaParser.cs" />
+    <Compile Include="..\..\src\ManabiTime\Timing\TimerProgress.cs" Link="Timing\TimerProgress.cs" />
+  </ItemGroup>
+</Project>

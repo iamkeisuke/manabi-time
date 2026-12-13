@@ -1,8 +1,9 @@
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using ManabiTime.Configuration;
 
-namespace ManabiTime;
+namespace ManabiTime.Presentation;
 
 internal sealed class PinDialog : Window
 {

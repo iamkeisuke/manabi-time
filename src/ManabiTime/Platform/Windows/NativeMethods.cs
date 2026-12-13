@@ -1,6 +1,6 @@
 using System.Runtime.InteropServices;
 
-namespace ManabiTime;
+namespace ManabiTime.Platform.Windows;
 
 internal readonly record struct ScreenRect(int Left, int Top, int Right, int Bottom);
 

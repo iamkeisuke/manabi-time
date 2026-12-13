@@ -2,8 +2,11 @@
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using ManabiTime.Learning;
+using ManabiTime.Learning.Ai;
+using AiEndpointValidator = ManabiTime.Learning.Ai.AiEndpoint;
 
-namespace ManabiTime;
+namespace ManabiTime.Configuration;
 
 internal sealed record AppSettings(
     int PlayMinutes,
@@ -14,8 +17,19 @@ internal sealed record AppSettings(
 {
     public const int MinPlayMinutes = 1;
     public const int MaxPlayMinutes = 1440;
-    public const int MinQuestions = 1;
-    public const int MaxQuestions = 20;
+    public const int DefaultReadingQuestionsPerPassage = 3;
+
+    // Added after the first release; older settings files load with these defaults.
+    public QuestionMix Mix { get; init; } = QuestionMix.MathOnly;
+    public ReadingCountUnit ReadingCount { get; init; } = ReadingCountUnit.PerQuestion;
+    public int ReadingQuestionsPerPassage { get; init; } = DefaultReadingQuestionsPerPassage;
+    public string? AiEndpoint { get; init; }
+    public string? AiDeployment { get; init; }
+
+    public bool HasAiEndpoint => AiEndpoint is not null && AiDeployment is not null;
+
+    public AiConnection? CreateAiConnection(string? apiKey) =>
+        HasAiEndpoint && !string.IsNullOrEmpty(apiKey) ? new AiConnection(AiEndpoint!, AiDeployment!, apiKey) : null;
 
     public static AppSettings Create(int playMinutes, int level, int questionCount, string pin)
     {
@@ -34,8 +48,14 @@ internal sealed record AppSettings(
     public AppSettings Validated()
     {
         if (PlayMinutes is < MinPlayMinutes or > MaxPlayMinutes
-            || QuestionCount is < MinQuestions or > MaxQuestions
+            || QuestionCount is < LearningSession.MinQuestions or > LearningSession.MaxQuestions
             || !DifficultyLevel.IsValid(Level)
+            || Mix is null
+            || !Mix.IsValid
+            || !Enum.IsDefined(ReadingCount)
+            || ReadingQuestionsPerPassage is < QuestionPlanner.MinReadingQuestionsPerPassage or > QuestionPlanner.MaxReadingQuestionsPerPassage
+            || (AiEndpoint is not null && (!AiEndpointValidator.TryNormalize(AiEndpoint, out string endpoint) || endpoint != AiEndpoint))
+            || (AiDeployment is not null && !AiEndpointValidator.IsValidDeployment(AiDeployment))
             || string.IsNullOrEmpty(PinSalt)
             || string.IsNullOrEmpty(PinHash))
         {
@@ -78,7 +98,7 @@ internal static class PinHasher
         Rfc2898DeriveBytes.Pbkdf2(pin, salt, Iterations, HashAlgorithmName.SHA256, 32);
 }
 
-// Stores only the settings needed to run the timer; nothing leaves the device.
+// Stores only the settings needed to run the timer and to reach Azure OpenAI; the API key is not stored here.
 internal sealed class SettingsStore(string path)
 {
     private static readonly JsonSerializerOptions JsonOptions = new()
