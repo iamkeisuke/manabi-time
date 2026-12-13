@@ -383,6 +383,29 @@ static string Json(object value) => System.Text.Json.JsonSerializer.Serialize(va
     new System.Text.Json.JsonSerializerOptions { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping });
 
 {
+    string systemPrompt = JapaneseQuestionFactory.CreateKanjiRequest(1, '一', KanjiQuestionType.Reading).SystemPrompt;
+    string[] requiredRules =
+    [
+        "暴力・恐怖・差別・病気・死",
+        "実在の人物や商品名・宗教・政治",
+        "正解は必ず1つ",
+        "[漢字|よみ]",
+        "ひらがなのふりがな",
+        "送りがなは外",
+        "題名・本文・設問・選択肢",
+        "ふりがななしと指示された箇所",
+        "[ ] | と《 》",
+        "使える漢字",
+        "ひらがなかカタカナ",
+        "算用数字"
+    ];
+    if (systemPrompt.Length >= 360 || requiredRules.Any(rule => !systemPrompt.Contains(rule, StringComparison.Ordinal)))
+    {
+        throw new InvalidOperationException("The compact shared prompt must retain its constraints within the size budget.");
+    }
+}
+
+{
     char target = KanjiCurriculum.NewKanji(1)[0];
     string kanjiJson = Json(new Dictionary<string, object>
     {
