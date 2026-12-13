@@ -54,5 +54,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           $version = $env:GITHUB_REF_NAME.Substring(1)
-          gh release create $env:GITHUB_REF_NAME "artifacts\installer\ManabiTime-Setup-$version.exe" `
-            "artifacts\installer\manabi-time-update.json" --verify-tag --title "学びタイム $env:GITHUB_REF_NAME" --generate-notes
+          $assets = "artifacts\installer\ManabiTime-Setup-$version.exe", "artifacts\installer\manabi-time-update.json"
+          # A release may already exist if it was drafted in the GitHub UI, which also pushes the tag.
+          gh release view $env:GITHUB_REF_NAME *> $null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $env:GITHUB_REF_NAME @assets --clobber
+          } else {
+            gh release create $env:GITHUB_REF_NAME @assets --verify-tag --title "学びタイム $env:GITHUB_REF_NAME" --generate-notes
+          }
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

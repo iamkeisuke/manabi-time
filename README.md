@@ -186,6 +186,7 @@ openssl pkey -in $privateKey -pubout -out .\installer\update-public-key.pem
 
 [`ManabiTime.csproj`](./src/ManabiTime/ManabiTime.csproj) の `Version` と同じ `v<バージョン>` のタグをpushすると、
 GitHub Actions がテストを実行し、インストーラーと専用の署名鍵で署名した `manabi-time-update.json` を同じ GitHub Release に添付します。
+GitHub の画面で先にリリースを作成した場合は、そのリリースにファイルを追加します。アプリは最新（Latest）リリースの更新情報を参照するため、プレリリースにすると自動更新の対象になりません。
 更新情報の署名は Windows のコード署名とは別の仕組みです。
 
 ```powershell
