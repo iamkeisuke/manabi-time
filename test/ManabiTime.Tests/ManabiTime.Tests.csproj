@@ -18,5 +18,6 @@
     <Compile Include="..\..\src\ManabiTime\Text\ChildMessages.cs" Link="Text\ChildMessages.cs" />
     <Compile Include="..\..\src\ManabiTime\Text\FuriganaParser.cs" Link="Text\FuriganaParser.cs" />
     <Compile Include="..\..\src\ManabiTime\Timing\TimerProgress.cs" Link="Timing\TimerProgress.cs" />
+    <Compile Include="..\..\src\ManabiTime\Updates\UpdatePackage.cs" Link="Updates\UpdatePackage.cs" />
   </ItemGroup>
 </Project>

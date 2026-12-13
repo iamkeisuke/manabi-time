@@ -40,10 +40,19 @@ jobs:
         shell: pwsh
         run: .\build-installer.ps1
 
+      - name: Sign update manifest
+        shell: pwsh
+        env:
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+        run: |
+          $version = $env:GITHUB_REF_NAME.Substring(1)
+          .\installer\New-UpdateManifest.ps1 -Version $version -Installer "artifacts\installer\ManabiTime-Setup-$version.exe"
+
       - name: Create GitHub Release
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $installer = Get-ChildItem artifacts\installer\ManabiTime-Setup-*.exe | Select-Object -First 1
-          gh release create $env:GITHUB_REF_NAME $installer.FullName --title "学びタイム $env:GITHUB_REF_NAME" --generate-notes
+          $version = $env:GITHUB_REF_NAME.Substring(1)
+          gh release create $env:GITHUB_REF_NAME "artifacts\installer\ManabiTime-Setup-$version.exe" `
+            "artifacts\installer\manabi-time-update.json" --verify-tag --title "学びタイム $env:GITHUB_REF_NAME" --generate-notes

@@ -1,4 +1,5 @@
 using System.Net;
+using System.Security.Cryptography;
 using System.Text.Json;
 using ManabiTime.Configuration;
 using ManabiTime.Diagnostics;
@@ -7,6 +8,7 @@ using ManabiTime.Learning.Ai;
 using ManabiTime.Platform.Windows;
 using ManabiTime.Text;
 using ManabiTime.Timing;
+using ManabiTime.Updates;
 
 static void Check(TimeSpan duration, TimeSpan elapsed, TimerProgress expected)
 {
@@ -882,6 +884,85 @@ finally
     if (Directory.Exists(aiLogDir))
     {
         Directory.Delete(aiLogDir, recursive: true);
+    }
+}
+
+{
+    using RSA signer = RSA.Create(3072);
+    using RSA publicKey = RSA.Create();
+    publicKey.ImportSubjectPublicKeyInfo(signer.ExportSubjectPublicKeyInfo(), out _);
+    byte[] installer = "installer test payload"u8.ToArray();
+    byte[] manifest = JsonSerializer.SerializeToUtf8Bytes(new
+    {
+        package = "ManabiTime-Setup-win-x64",
+        version = "0.2.0",
+        size = installer.Length,
+        sha256 = Convert.ToHexString(SHA256.HashData(installer))
+    });
+    byte[] signature = signer.SignData(manifest, HashAlgorithmName.SHA256, RSASignaturePadding.Pss);
+    string Envelope(byte[] data) => JsonSerializer.Serialize(new { manifest = data, signature });
+    string signed = Envelope(manifest);
+    Version current = new(0, 1, 0, 0);
+    using var metadata = new HttpClient(new FakeHandler(HttpStatusCode.OK, signed));
+    UpdatePackage package = await UpdatePackage.FindAsync(metadata, publicKey, current, CancellationToken.None)
+        ?? throw new InvalidOperationException("A newer signed update must be offered.");
+    foreach (Version upToDate in new[] { new Version(0, 2, 0, 0), new Version(0, 3, 0, 0) })
+    {
+        if (await UpdatePackage.FindAsync(metadata, publicKey, upToDate, CancellationToken.None) is not null)
+        {
+            throw new InvalidOperationException("Reinstalling or downgrading to an older release is not allowed.");
+        }
+    }
+
+    byte[] tampered = (byte[])manifest.Clone();
+    tampered[^1] ^= 1;
+    foreach (string invalid in new[] { Envelope(tampered), new string('a', 8193) })
+    {
+        using var badMetadata = new HttpClient(new FakeHandler(HttpStatusCode.OK, invalid));
+        await ExpectInvalidUpdateAsync(() => UpdatePackage.FindAsync(badMetadata, publicKey, current, CancellationToken.None));
+    }
+
+    using var missing = new HttpClient(new FakeHandler(HttpStatusCode.NotFound, ""));
+    if (await UpdatePackage.FindAsync(missing, publicKey, current, CancellationToken.None) is not null)
+    {
+        throw new InvalidOperationException("A release without an update manifest must leave the current version in place.");
+    }
+
+    var download = new FakeHandler(HttpStatusCode.OK, "installer test payload");
+    using var http = new HttpClient(download);
+    using var file = new MemoryStream();
+    await package.DownloadAsync(http, file, CancellationToken.None);
+    file.Position = 0;
+    await package.VerifyAsync(file, CancellationToken.None);
+    if (download.LastRequest?.RequestUri?.AbsoluteUri
+        != "https://github.com/iamkeisuke/manabi-time/releases/download/v0.2.0/ManabiTime-Setup-0.2.0.exe")
+    {
+        throw new InvalidOperationException("The installer must come from the app's release for the signed version.");
+    }
+
+    file.Position = 0;
+    file.WriteByte(0);
+    file.Position = 0;
+    await ExpectInvalidUpdateAsync(() => package.VerifyAsync(file, CancellationToken.None));
+
+    using var extraBytes = new HttpClient(new FakeHandler(HttpStatusCode.OK, "installer test payload plus untrusted data"));
+    using var oversized = new MemoryStream();
+    await ExpectInvalidUpdateAsync(() => package.DownloadAsync(extraBytes, oversized, CancellationToken.None));
+    if (oversized.Length > package.Size)
+    {
+        throw new InvalidOperationException("Downloads must not write beyond the signed size.");
+    }
+}
+
+static async Task ExpectInvalidUpdateAsync(Func<Task> action)
+{
+    try
+    {
+        await action();
+        throw new InvalidOperationException("An invalid update must be rejected.");
+    }
+    catch (InvalidDataException)
+    {
     }
 }
 

@@ -34,7 +34,7 @@
 - 学習画面は「閉じる」ボタンやAlt+F4では閉じられず、最小化もできません。
 
 ゲームの終了・変更は行いません。Windowsのサインアウトやシャットダウンは妨げません。
-外部への通信は、漢字・読解の問題を使う設定にしたときの Azure OpenAI への接続だけです。
+外部への通信は、自動更新の確認・取得に使う GitHub Releases と、漢字・読解の問題を使う設定にしたときの Azure OpenAI への接続です。
 
 ## 漢字・読解の問題（Azure OpenAI）
 
@@ -110,6 +110,11 @@ APIキーは資格情報マネージャーに保存します。アンインス�
 
 インストーラにはコード署名をしていないため、初回実行時にWindows SmartScreenの警告が表示されることがあります。
 
+### 自動更新
+
+学びタイムは起動時に更新を確認し、新しいバージョンがあれば自動で更新します。
+自動更新に未対応の旧版を使っている場合や、自動更新がうまくいかない場合は、最新版のインストーラーをそのまま実行してください。アンインストールは不要です。
+
 ## 開発
 
 Windows と .NET 10 SDK が必要です。リポジトリのルートで実行します。
@@ -160,12 +165,26 @@ winget install --id JRSoftware.InnoSetup -e
 
 ### リリース
 
-[`ManabiTime.csproj`](./src/ManabiTime/ManabiTime.csproj) の `Version` と同じ `v<バージョン>` のタグをpushすると、
-GitHub Actionsがテストを実行してインストーラを作成し、GitHub Releaseに添付します。
+自動更新の配布を始める前に、RSA 3072ビット以上の署名鍵を用意します。たとえば OpenSSL がある環境で以下を実行します。
 
 ```powershell
-git tag v0.1.0
-git push origin v0.1.0
+$privateKey = Join-Path $HOME 'manabi-time-update-private.pem'
+if (Test-Path -LiteralPath $privateKey) { throw '既存の秘密鍵を上書きせず、その鍵を使ってください。' }
+openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:3072 -out $privateKey
+openssl pkey -in $privateKey -pubout -out .\installer\update-public-key.pem
+```
+
+公開鍵 `installer\update-public-key.pem` はリポジトリに追加し、秘密鍵の PEM は GitHub リポジトリの Actions シークレット `UPDATE_SIGNING_KEY` に設定します。
+秘密鍵はコミットしないでください。公開鍵がないローカルビルドは自動更新を行いません。
+既存のアプリは埋め込まれた公開鍵で検証するため、別の鍵に切り替える場合は、新しい公開鍵を含む版の配布が別途必要です。
+
+[`ManabiTime.csproj`](./src/ManabiTime/ManabiTime.csproj) の `Version` と同じ `v<バージョン>` のタグをpushすると、
+GitHub Actions がテストを実行し、インストーラーと専用の署名鍵で署名した `manabi-time-update.json` を同じ GitHub Release に添付します。
+更新情報の署名は Windows のコード署名とは別の仕組みです。
+
+```powershell
+git tag v0.2.0
+git push origin v0.2.0
 ```
 
 ## 制限事項
