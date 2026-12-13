@@ -12,6 +12,7 @@ namespace ManabiTime.Presentation;
 public partial class SettingsWindow : Window
 {
     private const string MixedTag = "mixed";
+    private static readonly string PinDigitsText = $"{PinHasher.MinLength}〜{PinHasher.MaxLength}桁の数字";
 
     private readonly AppSettings? current;
     private readonly bool initialized;
@@ -26,16 +27,16 @@ public partial class SettingsWindow : Window
         InitializeComponent();
         MaxHeight = SystemParameters.WorkArea.Height;
 
-        MinutesInput.Text = (current?.PlayMinutes ?? 30).ToString();
+        MinutesInput.Text = (current?.PlayMinutes ?? AppSettings.DefaultPlayMinutes).ToString();
         LevelInput.ItemsSource = DifficultyLevel.Descriptions;
         LevelInput.SelectedIndex = (current?.Level ?? DifficultyLevel.Min) - DifficultyLevel.Min;
-        QuestionCountInput.Text = (current?.QuestionCount ?? 5).ToString();
+        QuestionCountInput.Text = (current?.QuestionCount ?? AppSettings.DefaultQuestionCount).ToString();
         IntroText.Text = current is null
             ? "はじめに、ゲームの時間と問題、保護者用の暗証番号を設定してください。"
             : "設定を保存すると、新しい設定でタイマーを最初から開始します。";
         PinLabel.Text = current is null
-            ? "保護者用の暗証番号（4〜8桁の数字）"
-            : "新しい暗証番号（変更する場合のみ。4〜8桁の数字）";
+            ? $"保護者用の暗証番号（{PinDigitsText}）"
+            : $"新しい暗証番号（変更する場合のみ。{PinDigitsText}）";
 
         QuestionMix mix = current?.Mix ?? QuestionMix.MathOnly;
         foreach (QuestionKind kind in QuestionKindExtensions.All)
@@ -61,7 +62,7 @@ public partial class SettingsWindow : Window
         }
         catch (Win32Exception ex)
         {
-            aiStatus = new AiStatus(AiAvailability.Invalid, $"資格情報マネージャーを読み取れませんでした（{ex.Message}）。");
+            aiStatus = AiStatus.CredentialReadFailed(ex);
         }
 
         if (storedKeyExists && current?.HasAiEndpoint == true)
@@ -124,7 +125,7 @@ public partial class SettingsWindow : Window
         }
         catch (Win32Exception ex)
         {
-            ErrorText.Text = $"資格情報マネージャーを読み取れませんでした（{ex.Message}）。";
+            ErrorText.Text = AiStatus.CredentialReadFailed(ex).Message;
             return;
         }
 
@@ -230,9 +231,9 @@ public partial class SettingsWindow : Window
         TextBox[] inputs = [MathWeightInput, KanjiWeightInput, StoryWeightInput, ExpositoryWeightInput];
         for (int i = 0; i < inputs.Length; i++)
         {
-            if (!int.TryParse(inputs[i].Text, out weights[i]) || weights[i] is < 0 or > QuestionMix.MaxWeight)
+            if (!TryReadInt(inputs[i], 0, QuestionMix.MaxWeight, out weights[i]))
             {
-                error = "比率は0〜10の数字で入力してください。";
+                error = $"比率は0〜{QuestionMix.MaxWeight}の数字で入力してください。";
                 return false;
             }
         }
@@ -247,19 +248,20 @@ public partial class SettingsWindow : Window
         return true;
     }
 
+    private static bool TryReadInt(TextBox input, int min, int max, out int value) =>
+        int.TryParse(input.Text, out value) && value >= min && value <= max;
+
     private void SaveButton_Click(object sender, RoutedEventArgs e)
     {
-        if (!int.TryParse(MinutesInput.Text, out int minutes)
-            || minutes is < AppSettings.MinPlayMinutes or > AppSettings.MaxPlayMinutes)
+        if (!TryReadInt(MinutesInput, AppSettings.MinPlayMinutes, AppSettings.MaxPlayMinutes, out int minutes))
         {
-            ErrorText.Text = "ゲームの時間は1〜1440分で入力してください。";
+            ErrorText.Text = $"ゲームの時間は{AppSettings.MinPlayMinutes}〜{AppSettings.MaxPlayMinutes}分で入力してください。";
             return;
         }
 
-        if (!int.TryParse(QuestionCountInput.Text, out int count)
-            || count is < LearningSession.MinQuestions or > LearningSession.MaxQuestions)
+        if (!TryReadInt(QuestionCountInput, LearningSession.MinQuestions, LearningSession.MaxQuestions, out int count))
         {
-            ErrorText.Text = "問題の数は1〜20問で入力してください。";
+            ErrorText.Text = $"問題の数は{LearningSession.MinQuestions}〜{LearningSession.MaxQuestions}問で入力してください。";
             return;
         }
 
@@ -269,10 +271,11 @@ public partial class SettingsWindow : Window
             return;
         }
 
-        if (!int.TryParse(ReadingQuestionsInput.Text, out int readingQuestions)
-            || readingQuestions is < QuestionPlanner.MinReadingQuestionsPerPassage or > QuestionPlanner.MaxReadingQuestionsPerPassage)
+        if (!TryReadInt(ReadingQuestionsInput, QuestionPlanner.MinReadingQuestionsPerPassage,
+                QuestionPlanner.MaxReadingQuestionsPerPassage, out int readingQuestions))
         {
-            ErrorText.Text = "1つの文章の設問の数は1〜5問で入力してください。";
+            ErrorText.Text = "1つの文章の設問の数は"
+                + $"{QuestionPlanner.MinReadingQuestionsPerPassage}〜{QuestionPlanner.MaxReadingQuestionsPerPassage}問で入力してください。";
             return;
         }
 
@@ -289,7 +292,7 @@ public partial class SettingsWindow : Window
         {
             if (!PinHasher.IsValidFormat(pin))
             {
-                ErrorText.Text = "暗証番号は4〜8桁の数字で入力してください。";
+                ErrorText.Text = $"暗証番号は{PinDigitsText}で入力してください。";
                 return;
             }
 

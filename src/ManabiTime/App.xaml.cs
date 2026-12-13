@@ -23,30 +23,15 @@ public partial class App : Application
     {
         base.OnStartup(e);
 
-        bool learnNow = e.Args.Contains("--learn-now", StringComparer.Ordinal);
-        bool afterUpdate = e.Args.Contains("--after-update", StringComparer.Ordinal);
-        bool updateFailed = e.Args.Contains("--update-failed", StringComparer.Ordinal);
-        bool fromSetup = afterUpdate || updateFailed || e.Args.Contains("--from-setup", StringComparer.Ordinal);
-        if (!fromSetup && StartupUpdater.IsSetupRunning())
+        StartupOptions options = StartupOptions.Parse(e.Args);
+        if (!options.FromSetup && StartupUpdater.IsSetupRunning())
         {
             Shutdown();
             return;
         }
 
-        instanceMutex = new Mutex(true, MutexName, out bool isFirstInstance);
-        activateEvent = new EventWaitHandle(false, EventResetMode.AutoReset, ActivateEventName);
-        if (!isFirstInstance)
+        if (!TryBecomeSingleInstance(options.LearnNow))
         {
-            if (learnNow)
-            {
-                MessageBox.Show("学びタイムはすでに起動しています。通知領域から終了してから、もう一度実行してください。",
-                    "学びタイム", MessageBoxButton.OK, MessageBoxImage.Information);
-                Shutdown(1);
-                return;
-            }
-
-            activateEvent.Set();
-            Shutdown();
             return;
         }
 
@@ -55,45 +40,26 @@ public partial class App : Application
         var store = new SettingsStore(SettingsStore.DefaultPath);
         AppSettings? settings = LoadSettings(store);
         LocalLog.Shared.SetMaxSizeMiB(settings?.LogMaxSizeMiB ?? LocalLog.DefaultMaxSizeMiB);
-        if (afterUpdate || updateFailed)
+        if (options.IsUpdateResult)
         {
-            LocalLog.Shared.Write(updateFailed ? "UpdateInstallFailed" : "UpdateInstalled", new { });
+            LocalLog.Shared.Write(options.UpdateFailed ? "UpdateInstallFailed" : "UpdateInstalled", new { });
         }
-        else if (!fromSetup && !learnNow && !e.Args.Contains("--skip-update", StringComparer.Ordinal))
+        else if (options.ShouldCheckForUpdate && await StartUpdateAsync())
         {
-            using var cancellation = new CancellationTokenSource();
-            updateCancellation = cancellation;
-            bool started = await StartupUpdater.TryStartAsync(cancellation.Token);
-            updateCancellation = null;
-            if (cancellation.IsCancellationRequested)
-            {
-                return;
-            }
-
-            if (started)
-            {
-                Shutdown();
-                return;
-            }
+            return;
         }
 
+        settings ??= SetUpFirstSettings(store);
         if (settings is null)
         {
-            var window = new SettingsWindow(null);
-            if (window.ShowDialog() != true || window.Result is null)
-            {
-                Shutdown();
-                return;
-            }
-
-            settings = window.Result;
-            store.Save(settings);
+            Shutdown();
+            return;
         }
 
-        LocalLog.Shared.Write("AppStarted", new { LearnNow = learnNow });
+        LocalLog.Shared.Write("AppStarted", new { options.LearnNow });
         controller = new AppController(store, settings);
         _ = controller.CheckAiAsync(notify: true);
-        if (learnNow)
+        if (options.LearnNow)
         {
             controller.StartLearning(exitOnCompletion: true);
         }
@@ -102,9 +68,66 @@ public partial class App : Application
             controller.StartTimer();
         }
 
-        activateWait = ThreadPool.RegisterWaitForSingleObject(activateEvent,
+        activateWait = ThreadPool.RegisterWaitForSingleObject(activateEvent!,
             (_, _) => Dispatcher.BeginInvoke(() => controller?.ShowRunningNotice()),
             null, Timeout.Infinite, executeOnlyOnce: false);
+    }
+
+    // Returns false (and shuts down) when another instance is already running; that instance is asked to show itself.
+    private bool TryBecomeSingleInstance(bool learnNow)
+    {
+        instanceMutex = new Mutex(true, MutexName, out bool isFirstInstance);
+        activateEvent = new EventWaitHandle(false, EventResetMode.AutoReset, ActivateEventName);
+        if (isFirstInstance)
+        {
+            return true;
+        }
+
+        if (learnNow)
+        {
+            MessageBox.Show("学びタイムはすでに起動しています。通知領域から終了してから、もう一度実行してください。",
+                "学びタイム", MessageBoxButton.OK, MessageBoxImage.Information);
+            Shutdown(1);
+            return false;
+        }
+
+        activateEvent.Set();
+        Shutdown();
+        return false;
+    }
+
+    // Returns true when startup must stop: the installer took over, or the app is already exiting.
+    private async Task<bool> StartUpdateAsync()
+    {
+        using var cancellation = new CancellationTokenSource();
+        updateCancellation = cancellation;
+        bool started = await StartupUpdater.TryStartAsync(cancellation.Token);
+        updateCancellation = null;
+        if (cancellation.IsCancellationRequested)
+        {
+            return true;
+        }
+
+        if (started)
+        {
+            Shutdown();
+            return true;
+        }
+
+        return false;
+    }
+
+    // Returns null when the parent closes the first-run settings without saving.
+    private static AppSettings? SetUpFirstSettings(SettingsStore store)
+    {
+        var window = new SettingsWindow(null);
+        if (window.ShowDialog() != true || window.Result is not { } settings)
+        {
+            return null;
+        }
+
+        store.Save(settings);
+        return settings;
     }
 
     // Windows sign-out or shutdown must never be blocked by the learning screen.

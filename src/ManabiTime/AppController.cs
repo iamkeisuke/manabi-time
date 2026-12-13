@@ -62,6 +62,9 @@ internal sealed class AppController : IDisposable
 
     private bool IsRunning => tickTimer.IsEnabled;
 
+    private TimerProgress CurrentProgress =>
+        TimerProgress.Calculate(TimeSpan.FromMinutes(settings.PlayMinutes), stopwatch.Elapsed);
+
     public void StartTimer()
     {
         if (learningWindow is not null)
@@ -193,7 +196,7 @@ internal sealed class AppController : IDisposable
 
     private void OnTick()
     {
-        TimerProgress progress = TimerProgress.Calculate(TimeSpan.FromMinutes(settings.PlayMinutes), stopwatch.Elapsed);
+        TimerProgress progress = CurrentProgress;
         if (progress.IsFinished)
         {
             StartLearning();
@@ -249,28 +252,35 @@ internal sealed class AppController : IDisposable
             return;
         }
 
-        AiConnection? connection = settings.Mix.UsesAi && aiStatus.CanUse ? LoadAiConnection(notify: true) : null;
         var cancellation = new CancellationTokenSource();
-        var generator = new QuestionGenerator(
-            settings.Level,
-            connection is null ? null : new AzureOpenAiClient(AiHttp.Client, connection),
-            new Random(),
-            cancellation.Token,
-            onFailure: ex => Application.Current.Dispatcher.BeginInvoke(() =>
-                SetAiStatus(AiStatus.FromFailure(ex), notify: ex.IsConfigurationProblem)),
-            onSuccess: () => Application.Current.Dispatcher.BeginInvoke(() =>
-            {
-                if (aiStatus.Availability != AiAvailability.Available)
-                {
-                    SetAiStatus(AiStatus.Available, notify: false);
-                }
-            }));
+        QuestionGenerator generator = CreateQuestionGenerator(cancellation.Token);
         IReadOnlyList<PlannedUnit> plan = QuestionPlanner.Plan(
             settings.Mix, settings.QuestionCount, generator.AiEnabled,
             settings.ReadingCount, settings.ReadingQuestionsPerPassage, Random.Shared);
         var session = new LearningSession(plan, generator.CreateAsync, settings.ReadingCount, settings.ReadingQuestionsPerPassage);
         prepared = new PreparedLearning(session, cancellation);
     }
+
+    // Generation results arrive on background threads, so AI status updates are marshalled to the UI thread.
+    private QuestionGenerator CreateQuestionGenerator(CancellationToken cancellationToken)
+    {
+        AiConnection? connection = settings.Mix.UsesAi && aiStatus.CanUse ? LoadAiConnection(notify: true) : null;
+        return new QuestionGenerator(
+            settings.Level,
+            connection is null ? null : new AzureOpenAiClient(AiHttp.Client, connection),
+            new Random(),
+            cancellationToken,
+            onFailure: ex => OnUiThread(() => SetAiStatus(AiStatus.FromFailure(ex), notify: ex.IsConfigurationProblem)),
+            onSuccess: () => OnUiThread(() =>
+            {
+                if (aiStatus.Availability != AiAvailability.Available)
+                {
+                    SetAiStatus(AiStatus.Available, notify: false);
+                }
+            }));
+    }
+
+    private static void OnUiThread(Action action) => Application.Current.Dispatcher.BeginInvoke(action);
 
     private void DiscardPreparedLearning()
     {
@@ -289,7 +299,7 @@ internal sealed class AppController : IDisposable
         }
         catch (Win32Exception ex)
         {
-            SetAiStatus(new AiStatus(AiAvailability.Invalid, $"資格情報マネージャーを読み取れませんでした（{ex.Message}）。"), notify);
+            SetAiStatus(AiStatus.CredentialReadFailed(ex), notify);
             return null;
         }
 
@@ -333,8 +343,7 @@ internal sealed class AppController : IDisposable
         }
         else if (IsRunning)
         {
-            TimerProgress progress = TimerProgress.Calculate(TimeSpan.FromMinutes(settings.PlayMinutes), stopwatch.Elapsed);
-            status = $"のこり {progress.RemainingMinutes} 分";
+            status = $"のこり {CurrentProgress.RemainingMinutes} 分";
         }
         else
         {
@@ -342,14 +351,7 @@ internal sealed class AppController : IDisposable
         }
 
         statusItem.Text = $"学びタイム：{status}";
-        aiStatusItem.Text = "AIの問題（漢字・読解）：" + aiStatus.Availability switch
-        {
-            AiAvailability.Available => "利用できます",
-            AiAvailability.Checking => "確認中",
-            AiAvailability.Unverified => "未確認（つながれば使います）",
-            AiAvailability.Invalid => "利用できません",
-            _ => "未設定"
-        };
+        aiStatusItem.Text = $"AIの問題（漢字・読解）：{aiStatus.AvailabilityLabel}";
         aiStatusItem.ToolTipText = aiStatus.Message;
         trayIcon.Text = statusItem.Text;
         settingsItem.Enabled = learningWindow is null;
